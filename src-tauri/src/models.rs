@@ -321,6 +321,16 @@ pub struct SalesAnalysisRow {
     pub sales_bal: f64,
     pub pay_total: f64,
     pub balance: f64,
+    /// Deposit first (no pay date), then cash receipts by pay date.
+    pub payments: Vec<SalesPayment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SalesPayment {
+    pub pay_date: Option<String>,
+    pub check_no: String,
+    pub amount: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

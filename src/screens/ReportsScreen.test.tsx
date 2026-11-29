@@ -370,6 +370,7 @@ describe("ReportsScreen sales analysis", () => {
         salesBal: 250,
         payTotal: 0,
         balance: 250,
+        payments: [],
       },
     ]);
     vi.mocked(api.getInvoice).mockResolvedValue({
@@ -424,7 +425,7 @@ describe("ReportsScreen sales analysis", () => {
       );
     });
     expect(await screen.findByText(/Total Counts: 1/)).toBeInTheDocument();
-    expect(screen.getByText(/1000/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invoice 1" })).toBeInTheDocument();
     expect(screen.getAllByText(/250\.00/).length).toBeGreaterThan(0);
   });
 
@@ -455,7 +456,48 @@ describe("ReportsScreen sales analysis", () => {
     });
   });
 
-  it("sorts sales analysis by company number and invoice date", async () => {
+  it("lists Sales Analysis columns with one line per payment", async () => {
+    vi.mocked(api.reportSalesAnalysis).mockResolvedValue([
+      {
+        salesDate: "2026-01-15",
+        invoice: 7,
+        companyNo: "1000",
+        proNo: "01",
+        salesAmount: 500,
+        deposit: 50,
+        salesBal: 450,
+        payTotal: 300,
+        balance: 150,
+        payments: [
+          { payDate: null, checkNo: "1001", amount: 50 },
+          { payDate: "2026-01-31", checkNo: "2001", amount: 100 },
+          { payDate: "2026-02-10", checkNo: "2002", amount: 200 },
+        ],
+      },
+    ]);
+    const user = userEvent.setup();
+    renderApp(<ReportsScreen onBack={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /Sales Analysis/i }));
+    await user.click(screen.getByRole("button", { name: /^Run$/i }));
+
+    await screen.findByText(/Total Counts: 1/);
+    const header = document.querySelector(".browse-grid-header");
+    expect(
+      Array.from(header?.children ?? []).map((c) => c.textContent?.replace(/[↑↓ ]/g, ""))
+    ).toEqual(["Invoice#", "Inv_Date", "Inv_amount", "PayDate", "Check#", "Payamount", "Balance"]);
+
+    const lines = Array.from(document.querySelectorAll(".dos-browse-body .dos-row")).map(
+      (row) => Array.from(row.children).map((c) => c.textContent)
+    );
+    expect(lines).toEqual([
+      ["7", "01/15/2026", "500.00", "", "1001", "50.00", "150.00"],
+      ["", "", "", "01/31/2026", "2001", "100.00", ""],
+      ["", "", "", "02/10/2026", "2002", "200.00", ""],
+    ]);
+    expect(document.querySelector(".dos-total")?.textContent).toContain("350.00");
+  });
+
+  it("sorts invoice register by company number and invoice date", async () => {
     vi.mocked(api.reportSalesAnalysis).mockResolvedValue([
       {
         salesDate: "2026-02-01",
@@ -467,6 +509,7 @@ describe("ReportsScreen sales analysis", () => {
         salesBal: 100,
         payTotal: 0,
         balance: 100,
+        payments: [],
       },
       {
         salesDate: "2026-01-15",
@@ -478,11 +521,12 @@ describe("ReportsScreen sales analysis", () => {
         salesBal: 50,
         payTotal: 0,
         balance: 50,
+        payments: [],
       },
     ]);
     const user = userEvent.setup();
     renderApp(<ReportsScreen onBack={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: /Sales Analysis/i }));
+    await user.click(screen.getByRole("button", { name: /Invoice Register/i }));
     await user.click(screen.getByRole("button", { name: /^Run$/i }));
 
     const dateBtn = await screen.findByRole("button", {
@@ -543,6 +587,7 @@ describe("sortSalesRows", () => {
     salesBal: 100,
     payTotal: 0,
     balance: 100,
+    payments: [],
   };
   const b = {
     salesDate: "2026-01-15",
@@ -554,6 +599,7 @@ describe("sortSalesRows", () => {
     salesBal: 50,
     payTotal: 0,
     balance: 50,
+    payments: [],
   };
 
   it("orders by invoice date then company number", () => {
@@ -874,6 +920,7 @@ describe("ReportsScreen keys, other reports and failures", () => {
         salesBal: 250,
         payTotal: 0,
         balance: 250,
+        payments: [],
       },
     ]);
     vi.mocked(printInvoiceOnTemplate).mockResolvedValue(undefined);

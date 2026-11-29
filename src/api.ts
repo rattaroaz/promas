@@ -311,6 +311,14 @@ export interface SalesAnalysisRow {
   salesBal: number;
   payTotal: number;
   balance: number;
+  /** Deposit first (no pay date), then cash receipts by pay date. */
+  payments: SalesPayment[];
+}
+
+export interface SalesPayment {
+  payDate: string | null;
+  checkNo: string;
+  amount: number;
 }
 
 export interface PayrollRow {

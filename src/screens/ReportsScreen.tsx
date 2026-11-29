@@ -483,7 +483,9 @@ export function ReportsScreen({ onBack }: { onBack: () => void }) {
                 ? "? = all companies that owe money, or search company / address, then Enter"
               : id === "cash"
                 ? "Search company or property address (optional), then Enter to run"
-              : id === "sales" || id === "invoice"
+              : id === "sales"
+                ? "Company NO or Name (optional), invoice date range, then Enter. Click Inv_Date to sort, (C)ompany."
+              : id === "invoice"
                 ? "Company NO or Name (optional), invoice date range, then Enter. Click Inv_Date or Com to sort."
               : id === "labels"
                 ? "Enter Seletion (Esc=Exit,(C)ustomer,(P)roperty)?"
@@ -803,9 +805,16 @@ export function ReportsScreen({ onBack }: { onBack: () => void }) {
       >
         {report === "aging" && agingRows ? (
           <AgingReport rows={agingRows} onCompany={openAgingDetail} />
-        ) : (report === "sales" || report === "invoice") && salesRows ? (
+        ) : report === "sales" && salesRows ? (
+          <SalesAnalysisReport
+            rows={salesRows}
+            sort={salesSort}
+            onSort={toggleSalesSort}
+            onInvoice={(r) => void previewAgingInvoice(r)}
+          />
+        ) : report === "invoice" && salesRows ? (
           <SalesReport
-            title={report === "invoice" ? "Invoice Register" : "Sales Analysis"}
+            title="Invoice Register"
             rows={salesRows}
             sort={salesSort}
             onSort={toggleSalesSort}
@@ -1097,6 +1106,87 @@ function SalesReport({
         <div></div>
         <div>{money(pay)}</div>
         <div>{money(bal)}</div>
+      </div>
+    </div>
+  );
+}
+
+const SALES_ANALYSIS_COLS = "8ch 12ch 12ch 12ch 10ch 12ch 12ch";
+
+/** One line per payment; the invoice columns and Balance print on the first line only. */
+function SalesAnalysisReport({
+  rows,
+  sort,
+  onSort,
+  onInvoice,
+}: {
+  rows: SalesAnalysisRow[];
+  sort: { key: SalesSortKey; dir: SalesSortDir };
+  onSort: (key: SalesSortKey) => void;
+  onInvoice: (row: SalesAnalysisRow) => void;
+}) {
+  const sorted = sortSalesRows(rows, sort.key, sort.dir);
+  const mark = sort.key === "date" ? (sort.dir === "asc" ? "↑" : "↓") : " ";
+  let invTotal = 0,
+    payTotal = 0,
+    balTotal = 0;
+  for (const r of rows) {
+    invTotal += r.salesAmount;
+    balTotal += r.balance;
+    for (const p of r.payments) payTotal += p.amount;
+  }
+  return (
+    <div className="dos-browse">
+      <div style={{ padding: "0.3em 0", textAlign: "center" }}>
+        {"*****   Sales Analysis   *****"}
+      </div>
+      <div className="browse-grid browse-grid-header" style={{ gridTemplateColumns: SALES_ANALYSIS_COLS }}>
+        <div>Invoice#</div>
+        <button
+          type="button"
+          className="sort-btn"
+          aria-label="Sort by invoice date"
+          onClick={() => onSort("date")}
+        >
+          Inv_Date{mark}
+        </button>
+        <div>Inv_amount</div>
+        <div>PayDate</div>
+        <div>Check#</div>
+        <div>Payamount</div>
+        <div>Balance</div>
+      </div>
+      <div className="dos-browse-body">
+        {sorted.flatMap((r) => {
+          const key = `${r.companyNo}-${r.proNo}-${r.salesDate}-${r.invoice}`;
+          const lines = r.payments.length > 0 ? r.payments : [null];
+          return lines.map((p, i) => (
+            <button
+              type="button"
+              key={`${key}-${i}`}
+              className="dos-row browse-grid"
+              style={{ gridTemplateColumns: SALES_ANALYSIS_COLS }}
+              aria-label={i === 0 ? `Invoice ${r.invoice}` : `Invoice ${r.invoice} payment ${i + 1}`}
+              onClick={() => onInvoice(r)}
+            >
+              <div>{i === 0 ? r.invoice : ""}</div>
+              <div>{i === 0 ? fmtDate(r.salesDate) : ""}</div>
+              <div>{i === 0 ? money(r.salesAmount) : ""}</div>
+              <div>{p?.payDate ? fmtDate(p.payDate) : ""}</div>
+              <div>{p?.checkNo ?? ""}</div>
+              <div>{p ? money(p.amount) : ""}</div>
+              <div>{i === 0 ? money(r.balance) : ""}</div>
+            </button>
+          ));
+        })}
+      </div>
+      <div className="browse-grid dos-total" style={{ marginTop: "0.5em", gridTemplateColumns: SALES_ANALYSIS_COLS }}>
+        <div style={{ gridColumn: "1 / 3" }}>Total Counts: {rows.length}</div>
+        <div>{money(invTotal)}</div>
+        <div></div>
+        <div></div>
+        <div>{money(payTotal)}</div>
+        <div>{money(balTotal)}</div>
       </div>
     </div>
   );

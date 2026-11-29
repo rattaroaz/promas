@@ -1545,6 +1545,29 @@ h6 {
     font-size: var(--text-print);
   }
 
+  /* White paper: no colored panels; white, yellow, and cyan ink turn black. */
+  :root {
+    --app-ink: #000;
+    --app-highlight: #000;
+    --app-accent: #000;
+    --dos-white-bright: #000;
+    --dos-yellow: #000;
+    --dos-yellow-dim: #000;
+    --dos-cyan: #000;
+    --dos-cyan-bright: #000;
+  }
+
+  *,
+  *::before,
+  *::after {
+    background-color: transparent !important;
+  }
+
+  .job-desc-price,
+  .job-desc-price:focus {
+    color: #000 !important;
+  }
+
   .invoice-fact-line,
   .invoice-comments,
   .dos-info-banner {

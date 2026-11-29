@@ -354,7 +354,7 @@ pub fn report_sales_analysis(
     // (i.sales_date), not cash receipt pay_date.
     let mut stmt = conn
         .prepare(
-            r#"SELECT i.sales_date,i.invoice,i.company_no,i.pro_no,i.sales_total,i.sales_pay,i.sales_bal,i.pay_total,i.balance
+            r#"SELECT i.sales_date,i.invoice,i.company_no,i.pro_no,i.sales_total,i.sales_pay,i.sales_bal,i.pay_total,i.balance,i.deposit_ref
                FROM invoices i
                LEFT JOIN companies c ON c.company_no=i.company_no
                WHERE i.voided=0
@@ -364,22 +364,67 @@ pub fn report_sales_analysis(
                ORDER BY i.sales_date, i.invoice"#,
         )
         .map_err(map_err)?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map(params![company_no, from_date, to_date], |r| {
+            let deposit: f64 = r.get(5)?;
+            let deposit_ref: String = r.get(9)?;
+            let payments = if deposit > 0.0 {
+                vec![SalesPayment {
+                    pay_date: None,
+                    check_no: deposit_ref.trim().to_string(),
+                    amount: deposit,
+                }]
+            } else {
+                Vec::new()
+            };
             Ok(SalesAnalysisRow {
                 sales_date: r.get(0)?,
                 invoice: r.get(1)?,
                 company_no: r.get(2)?,
                 pro_no: r.get(3)?,
                 sales_amount: r.get(4)?,
-                deposit: r.get(5)?,
+                deposit,
                 sales_bal: r.get(6)?,
                 pay_total: r.get(7)?,
                 balance: r.get(8)?,
+                payments,
             })
         })
+        .map_err(map_err)?
+        .collect::<Result<Vec<_>, _>>()
         .map_err(map_err)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(map_err)
+
+    // Receipts belong to company+invoice, the same key pay_total sums over.
+    let mut receipts: std::collections::HashMap<(String, i64), Vec<SalesPayment>> =
+        std::collections::HashMap::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT company_no,invoice,pay_date,pay_ref_no,payment FROM cash_receipts \
+             WHERE voided=0 ORDER BY pay_date, id",
+        )
+        .map_err(map_err)?;
+    let receipt_rows = stmt
+        .query_map([], |r| {
+            Ok((
+                (r.get::<_, String>(0)?, r.get::<_, i64>(1)?),
+                SalesPayment {
+                    pay_date: r.get(2)?,
+                    check_no: r.get::<_, String>(3)?.trim().to_string(),
+                    amount: r.get(4)?,
+                },
+            ))
+        })
+        .map_err(map_err)?;
+    for row in receipt_rows {
+        let (key, payment) = row.map_err(map_err)?;
+        receipts.entry(key).or_default().push(payment);
+    }
+    for row in &mut rows {
+        if let Some(list) = receipts.get(&(row.company_no.clone(), row.invoice)) {
+            row.payments.extend(list.iter().cloned());
+        }
+    }
+    Ok(rows)
 }
 
 pub fn list_materials(conn: &Connection, params: &ListParams) -> Result<Vec<Material>, String> {
@@ -1838,6 +1883,138 @@ mod tests {
 
         let aging = report_aging(&conn, Some("2020-02-01".into()), None).unwrap();
         assert!(aging.is_empty());
+
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn sales_analysis_lists_deposit_then_receipts_by_pay_date() {
+        let (mut conn, path) = tmp_conn();
+        conn.execute(
+            "INSERT OR REPLACE INTO companies (company_no,name) VALUES ('1000','Test Co')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO properties (company_no,pro_no,name) VALUES ('1000','100','Apt')",
+            [],
+        )
+        .unwrap();
+
+        let mut data = sample_invoice(vec![sample_line(500.0, 65.0, "105")], 50.0);
+        data.invoice.deposit_ref = " 1001 ".into();
+        let inv = save_invoice(&mut conn, data).unwrap();
+        for (date, check, amount) in [("2020-02-10", "2002", 200.0), ("2020-01-31", "2001", 100.0)] {
+            save_cash_receipt(
+                &mut conn,
+                CashReceipt {
+                    id: None,
+                    company_no: "1000".into(),
+                    sales_date: "2020-01-15".into(),
+                    invoice: inv,
+                    payment: amount,
+                    pay_ref_no: check.into(),
+                    pay_date: date.into(),
+                    voided: false,
+                    company_name: None,
+                },
+            )
+            .unwrap();
+        }
+
+        let sales = report_sales_analysis(
+            &conn,
+            &ListParams {
+                search: None,
+                company_no: Some("1000".into()),
+                pro_no: None,
+                from_date: None,
+                to_date: None,
+                include_voided: None,
+                limit: None,
+                offset: None,
+                sort: None,
+                paint_supply_co: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(sales.len(), 1);
+        let pays: Vec<(Option<&str>, &str, f64)> = sales[0]
+            .payments
+            .iter()
+            .map(|p| (p.pay_date.as_deref(), p.check_no.as_str(), p.amount))
+            .collect();
+        assert_eq!(
+            pays,
+            vec![
+                (None, "1001", 50.0),
+                (Some("2020-01-31"), "2001", 100.0),
+                (Some("2020-02-10"), "2002", 200.0),
+            ]
+        );
+        assert!((sales[0].balance - 150.0).abs() < 0.001);
+
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn sales_analysis_payments_skip_voided_and_other_company_receipts() {
+        let (mut conn, path) = tmp_conn();
+        conn.execute(
+            "INSERT OR REPLACE INTO companies (company_no,name) VALUES ('1000','Test Co')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO properties (company_no,pro_no,name) VALUES ('1000','100','Apt')",
+            [],
+        )
+        .unwrap();
+
+        let inv = save_invoice(
+            &mut conn,
+            sample_invoice(vec![sample_line(300.0, 65.0, "105")], 0.0),
+        )
+        .unwrap();
+        for (company, voided, check) in [("1000", false, "KEEP"), ("1000", true, "VOID"), ("2000", false, "OTHER")] {
+            save_cash_receipt(
+                &mut conn,
+                CashReceipt {
+                    id: None,
+                    company_no: company.into(),
+                    sales_date: "2020-01-15".into(),
+                    invoice: inv,
+                    payment: 25.0,
+                    pay_ref_no: check.into(),
+                    pay_date: "2020-01-20".into(),
+                    voided,
+                    company_name: None,
+                },
+            )
+            .unwrap();
+        }
+
+        let sales = report_sales_analysis(
+            &conn,
+            &ListParams {
+                search: None,
+                company_no: Some("1000".into()),
+                pro_no: None,
+                from_date: None,
+                to_date: None,
+                include_voided: None,
+                limit: None,
+                offset: None,
+                sort: None,
+                paint_supply_co: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(sales.len(), 1);
+        let checks: Vec<&str> = sales[0].payments.iter().map(|p| p.check_no.as_str()).collect();
+        assert_eq!(checks, vec!["KEEP"], "no deposit line when the deposit is zero");
 
         drop(conn);
         let _ = std::fs::remove_file(path);
