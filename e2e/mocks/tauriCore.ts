@@ -721,7 +721,23 @@ export async function invoke<T = unknown>(
     return [] as T;
   }
   if (cmd === "report_sales_analysis") {
-    return [] as T;
+    return [
+      {
+        salesDate: "2026-01-15",
+        invoice: 1,
+        companyNo: "1000",
+        proNo: "01",
+        salesAmount: 250,
+        deposit: 50,
+        salesBal: 200,
+        payTotal: 80,
+        balance: 120,
+        payments: [
+          { payDate: null, checkNo: "D-100", amount: 50 },
+          { payDate: "2026-01-20", checkNo: "CHK-2001", amount: 80 },
+        ],
+      },
+    ] as T;
   }
   if (cmd === "report_missing_invoices") {
     return [] as T;
