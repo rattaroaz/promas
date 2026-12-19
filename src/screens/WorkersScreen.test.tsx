@@ -321,6 +321,33 @@ describe("WorkersScreen", () => {
     expect(screen.queryByLabelText("Worker name 1")).not.toBeInTheDocument();
   });
 
+  it("waits for a queued Active save before deleting", async () => {
+    const user = userEvent.setup();
+    let releaseSave!: () => void;
+    const saveBlocked = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+    const baseSave = vi.mocked(api.saveWorkPerson).getMockImplementation()!;
+    vi.mocked(api.saveWorkPerson).mockImplementationOnce(async (person) => {
+      await saveBlocked;
+      return baseSave(person);
+    });
+    renderApp(<WorkersScreen />);
+    const active = await screen.findByRole("checkbox", {
+      name: "Active Jose Ramirez",
+    });
+    await user.click(active);
+    await user.click(
+      screen.getByRole("button", { name: "Delete Jose Ramirez" })
+    );
+    await user.keyboard("y");
+    expect(api.deleteWorkPerson).not.toHaveBeenCalled();
+    releaseSave();
+    await waitFor(() => {
+      expect(api.deleteWorkPerson).toHaveBeenCalledWith("Jose Ramirez");
+    });
+  });
+
   it("puts a deleted worker back with F2 Undo Delete", async () => {
     const user = userEvent.setup();
     renderApp(<WorkersScreen />);

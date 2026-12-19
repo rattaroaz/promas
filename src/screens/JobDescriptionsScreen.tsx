@@ -297,6 +297,7 @@ export function JobDescriptionsScreen({ onBack }: { onBack?: () => void }) {
           fourPlusTwo: row.fourPlusTwo,
           occupied: row.occupied,
           fixed: row.fixed,
+          extraPrices: row.extraPrices ?? {},
         });
       }
       if (rowsRef.current.some((r) => r.key === row.key)) return;

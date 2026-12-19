@@ -249,6 +249,42 @@ describe("MiscScreen", () => {
     expect(api.deletePaintSupplyCo).toHaveBeenCalledWith("Vista");
   });
 
+  it("restores extra unit prices when undoing a job description delete", async () => {
+    const user = userEvent.setup();
+    const loftPrices = { "1+1 Loft": 88, "2+1 Loft": 99 };
+    vi.mocked(api.listJobDescriptions).mockResolvedValue([
+      {
+        description: PAINTING_OF_CEILING,
+        single: 75,
+        onePlusOne: 115,
+        twoPlusOne: 125,
+        twoPlusTwo: 150,
+        threePlusTwo: 175,
+        fourPlusTwo: 195,
+        occupied: null,
+        fixed: null,
+        extraPrices: loftPrices,
+      },
+    ]);
+    vi.mocked(api.saveJobDescription).mockImplementation(async (job) => [job]);
+    renderApp(<MiscScreen onBack={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /6\.\s*Job Descriptions/i }));
+    await screen.findByLabelText("Job description 1");
+    await user.click(
+      screen.getByRole("button", { name: `Delete ${PAINTING_OF_CEILING}` })
+    );
+    await user.keyboard("y");
+    await waitFor(() => {
+      expect(api.deleteJobDescription).toHaveBeenCalledWith(PAINTING_OF_CEILING);
+    });
+    await user.click(screen.getByRole("button", { name: "F2 Undo Delete" }));
+    await waitFor(() => {
+      expect(api.saveJobDescription).toHaveBeenCalledWith(
+        expect.objectContaining({ extraPrices: loftPrices })
+      );
+    });
+  });
+
   it("asks before leaving unsaved job description edits", async () => {
     const user = userEvent.setup();
     vi.mocked(api.listJobDescriptions).mockResolvedValue([

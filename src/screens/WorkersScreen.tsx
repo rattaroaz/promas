@@ -293,6 +293,7 @@ export function WorkersScreen() {
     const row = pendingDelete;
     if (!row) return;
     setPendingDelete(null);
+    await saveQueue.current.catch(() => {});
     if (row.originalName) {
       try {
         await api.deleteWorkPerson(row.originalName);
