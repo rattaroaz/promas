@@ -32,7 +32,6 @@ import {
   isWriteControl,
   setCachedDbStatus,
   subscribeDbStatus,
-  writeGuardMessage,
   type DbStatus,
 } from "./lib/dbMode";
 import { ViewOnlyBanner } from "./components/ViewOnlyBanner";
@@ -141,7 +140,9 @@ export default function App() {
       if (!(target instanceof Element) || !isWriteControl(target)) return;
       e.preventDefault();
       e.stopPropagation();
-      setWriteNotice(writeGuardMessage("read-only") ?? "");
+      setWriteNotice(
+        "Changes cannot be saved in View-Only mode. Click Retry once syncing finishes."
+      );
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -151,7 +152,9 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) {
         e.preventDefault();
         e.stopPropagation();
-        setWriteNotice(writeGuardMessage("read-only") ?? "");
+        setWriteNotice(
+          "Changes cannot be saved in View-Only mode. Click Retry once syncing finishes."
+        );
       }
     };
     document.addEventListener("click", block, true);
@@ -302,13 +305,12 @@ export default function App() {
       <UpdateDialog />
       <PrintPreviewOverlay />
       {dbStatus.mode === "read-only" && (
-        <ViewOnlyBanner status={dbStatus} onRetry={retryOpen} />
+        <ViewOnlyBanner
+          status={dbStatus}
+          notice={writeNotice}
+          onRetry={retryOpen}
+        />
       )}
-      {writeNotice ? (
-        <div className="view-only-toast" role="alert">
-          {writeNotice}
-        </div>
-      ) : null}
       {screen.name === "main" && (
         <MainMenu onSelect={handleMain} alert={workerWarning} />
       )}

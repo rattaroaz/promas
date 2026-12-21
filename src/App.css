@@ -1596,7 +1596,6 @@ h6 {
   }
 
   .view-only-banner,
-  .view-only-toast,
   .db-recovery {
     display: none !important;
   }
@@ -2258,6 +2257,12 @@ input[type="number"]::-webkit-inner-spin-button {
   border: 2px solid var(--dos-cyan-bright);
 }
 
+.view-only-retry {
+  width: 72px;
+  min-width: 72px;
+  text-align: center;
+}
+
 .view-only-retry:focus,
 .view-only-retry:focus-visible,
 .db-recovery .dos-btn:focus,
@@ -2268,27 +2273,14 @@ input[type="number"]::-webkit-inner-spin-button {
   outline-offset: 2px;
 }
 
-.view-only-toast {
-  position: fixed;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  z-index: 80;
-  padding: 8px;
-  background: var(--dos-black);
-  color: var(--dos-yellow);
-  border: 2px solid var(--dos-yellow);
-  pointer-events: none;
-}
-
 .db-recovery {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   min-height: 0;
   min-width: 0;
-  padding: 16px;
+  padding: 128px 16px 16px;
   overflow: hidden;
 }
 

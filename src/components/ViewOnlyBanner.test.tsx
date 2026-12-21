@@ -47,6 +47,20 @@ describe("ViewOnlyBanner", () => {
     expect(screen.getAllByText(/Retry did not restore writes/i)).toHaveLength(1);
   });
 
+  it("shows a blocked-write notice in the same banner", () => {
+    render(
+      <ViewOnlyBanner
+        status={{ mode: "read-only", dbPath: "C:\\promas.db", reason: "" }}
+        notice="Changes cannot be saved in View-Only mode. Click Retry once syncing finishes."
+        onRetry={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Changes cannot be saved in View-Only mode/i
+    );
+    expect(document.querySelector(".view-only-toast")).toBeNull();
+  });
+
   it("shows a retry error without adding a second banner", async () => {
     const onRetry = vi.fn().mockRejectedValue(new Error("network"));
     render(

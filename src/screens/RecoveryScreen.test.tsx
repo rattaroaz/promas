@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "../test/render";
-import { RecoveryScreen } from "./RecoveryScreen";
+import { RecoveryScreen, reasonWithoutDbPath } from "./RecoveryScreen";
 
 const retryDbOpen = vi.fn();
 const getDbStatus = vi.fn();
@@ -46,6 +46,27 @@ describe("RecoveryScreen", () => {
     expect(
       screen.getByRole("button", { name: "Change Database" })
     ).toBeInTheDocument();
+  });
+
+  it("shows the database path only in the Database file box", () => {
+    const path = "C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db";
+    render(
+      <RecoveryScreen
+        status={{
+          mode: "unreadable",
+          dbPath: path,
+          reason: `The database file is missing or cannot be created: ${path}.`,
+        }}
+        onStatus={() => undefined}
+      />
+    );
+    expect(screen.getByText(path)).toBeInTheDocument();
+    expect(screen.getByText(path).closest(".db-recovery-path-value")).not.toBeNull();
+    expect(document.querySelector(".db-recovery-reason")).toHaveTextContent(
+      "The database file is missing or cannot be created"
+    );
+    expect(document.querySelector(".db-recovery-reason")).not.toHaveTextContent(path);
+    expect(reasonWithoutDbPath(`missing: ${path}.`, path)).toBe("missing");
   });
 
   it("changes the database after the picker returns a file", async () => {

@@ -1,14 +1,19 @@
 import { useState } from "react";
 import type { DbStatus } from "../lib/dbMode";
 
-const BASE_COPY =
+export const VIEW_ONLY_BANNER_COPY =
   "View-Only mode: the database file is syncing or locked. Changes cannot be saved right now.";
+
+export const VIEW_ONLY_BLOCKED_COPY =
+  "Changes cannot be saved in View-Only mode. Click Retry once syncing finishes.";
 
 export function ViewOnlyBanner({
   status: _status,
+  notice = "",
   onRetry,
 }: {
   status: DbStatus;
+  notice?: string;
   onRetry: () => Promise<DbStatus | void>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -32,9 +37,11 @@ export function ViewOnlyBanner({
     }
   }
 
+  const text = notice || note || VIEW_ONLY_BANNER_COPY;
+
   return (
     <div className="view-only-banner" role="status" aria-live="polite">
-      <p className="view-only-banner-text">{note || BASE_COPY}</p>
+      <p className="view-only-banner-text">{text}</p>
       <button
         type="button"
         className="dos-btn view-only-retry"

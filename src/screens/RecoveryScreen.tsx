@@ -4,6 +4,16 @@ import { api } from "../api";
 import type { DbStatus } from "../lib/dbMode";
 import { APP_NAME, APP_VERSION } from "../lib/constants";
 
+export function reasonWithoutDbPath(reason: string, dbPath: string): string {
+  if (!reason) return "";
+  if (!dbPath) return reason;
+  let text = reason;
+  const escaped = dbPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  text = text.replace(new RegExp(`[:\\s]*${escaped}\\.?\\s*$`), "");
+  text = text.split(dbPath).join("");
+  return text.replace(/[:\s]+$/g, "").trim();
+}
+
 export function RecoveryScreen({
   status,
   onStatus,
@@ -64,8 +74,10 @@ export function RecoveryScreen({
           may be missing, damaged, or blocked by permissions. You can retry, or
           point Promas at a different database.
         </p>
-        {status.reason ? (
-          <p className="db-recovery-reason">{status.reason}</p>
+        {reasonWithoutDbPath(status.reason, status.dbPath) ? (
+          <p className="db-recovery-reason">
+            {reasonWithoutDbPath(status.reason, status.dbPath)}
+          </p>
         ) : null}
         <p className="db-recovery-path">
           <span className="db-recovery-path-label">Database file</span>

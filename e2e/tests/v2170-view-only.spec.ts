@@ -62,6 +62,101 @@ async function contrastOf(locator: ReturnType<Page["locator"]> | ReturnType<Page
   return (hi + 0.05) / (lo + 0.05);
 }
 
+async function bannerBox(page: Page) {
+  return page.locator(".view-only-banner").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return {
+      top: box.top,
+      left: box.left,
+      right: box.right,
+      bottom: box.bottom,
+      height: Math.round(box.height),
+    };
+  });
+}
+
+async function expectBannerDoesNotCoverControls(page: Page) {
+  const banner = await bannerBox(page);
+  expect(banner.height).toBe(64);
+  const hits = await page.evaluate(() => {
+    const bannerEl = document.querySelector(".view-only-banner");
+    if (!bannerEl) return ["missing banner"];
+    const bannerRect = bannerEl.getBoundingClientRect();
+    const nodes = [
+      ...document.querySelectorAll("button, input, .dos-messagebar, .dos-msg"),
+    ];
+    const problems: string[] = [];
+    for (const node of nodes) {
+      if (bannerEl.contains(node)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) continue;
+      const overlap =
+        bannerRect.left < rect.right &&
+        bannerRect.right > rect.left &&
+        bannerRect.top < rect.bottom &&
+        bannerRect.bottom > rect.top;
+      if (overlap) {
+        problems.push(
+          `${node.className || node.tagName} overlaps banner`
+        );
+      }
+    }
+    return problems;
+  });
+  expect(hits, hits.join("; ")).toEqual([]);
+}
+
+async function expectCompanyListBlockedWrite(page: Page) {
+  const before = await screenBox(page);
+  await page.keyboard.press("Control+S");
+  await expect(page.locator(".view-only-banner")).toContainText(
+    /Changes cannot be saved in View-Only mode/i
+  );
+  await expect(page.locator(".view-only-toast")).toHaveCount(0);
+  await expectBannerDoesNotCoverControls(page);
+  const after = await screenBox(page);
+  expect(after.top).toBe(before.top);
+  expect(after.height).toBe(before.height);
+  await expect(page.locator(".dos-messagebar")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".view-only-banner")).toContainText(/View-Only mode/i);
+}
+
+async function expectInvoiceBlockedWrite(page: Page) {
+  const before = await screenBox(page);
+  await page.keyboard.press("Control+S");
+  await expect(page.locator(".view-only-banner")).toContainText(
+    /Changes cannot be saved in View-Only mode/i
+  );
+  await expect(page.locator(".view-only-toast")).toHaveCount(0);
+  await expectBannerDoesNotCoverControls(page);
+  const neu = page.getByRole("button", { name: /^New Invoice$/i });
+  await expect(neu).toBeVisible();
+  const covered = await neu.evaluate((el) => {
+    const banner = document.querySelector(".view-only-banner");
+    if (!banner) return true;
+    const a = banner.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  });
+  expect(covered).toBe(false);
+  await expect(page.locator(".dos-statusbar")).toBeVisible();
+  const hintCovered = await page.locator(".dos-statusbar").evaluate((el) => {
+    const banner = document.querySelector(".view-only-banner");
+    if (!banner) return true;
+    const a = banner.getBoundingClientRect();
+    const b = el.getBoundingClientRect();
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  });
+  expect(hintCovered).toBe(false);
+  const after = await screenBox(page);
+  expect(after.top).toBe(before.top);
+  expect(after.height).toBe(before.height);
+  await page.getByRole("button", { name: /3\.\s*Invoice Process/i }).count();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".view-only-banner")).toContainText(/View-Only mode/i);
+}
+
 async function expectNoOverflow(page: Page) {
   const report = await layoutReport(page);
   expect(report.scrollWidth, JSON.stringify(report)).toBeLessThanOrEqual(report.clientWidth);
@@ -119,6 +214,13 @@ test.describe("v2.17.0 view-only and recovery", () => {
       await expect(
         page.locator(".db-recovery-path-value")
       ).toHaveText("C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db");
+      await expect(page.locator(".db-recovery-reason")).not.toContainText(
+        "C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db"
+      );
+      const cardTop = await page.locator(".db-recovery-card").evaluate((el) =>
+        Math.round(el.getBoundingClientRect().top)
+      );
+      expect(cardTop).toBe(128);
       await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Change Database" })).toBeVisible();
       await waitForFit(page);
@@ -165,6 +267,28 @@ test.describe("v2.17.0 view-only and recovery", () => {
     await expect(primary).toHaveCSS("background-color", "rgb(0, 170, 170)");
   });
 
+  for (const viewport of VIEWPORTS) {
+    test(`Ctrl+S blocked-write stays in the banner at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await setMode(page, "read-only");
+      await page.goto("/");
+      await page.getByRole("button", { name: /3\.\s*Invoice Process/i }).click();
+      const companyNo = page.getByRole("textbox", { name: "Company NO" });
+      await companyNo.fill("?");
+      await companyNo.press("Enter");
+      await expectCompanyListBlockedWrite(page);
+      const companyNoAgain = page.getByRole("textbox", { name: "Company NO" });
+      await companyNoAgain.fill("?");
+      await companyNoAgain.press("Enter");
+      await page.getByRole("button", { name: /1000\s+ACME/i }).click();
+      await page.getByRole("button", { name: /01\s+Bldg A/i }).click();
+      await expect(page.getByRole("button", { name: /^New Invoice$/i })).toBeVisible();
+      await expectInvoiceBlockedWrite(page);
+    });
+  }
+
   test("view-only retry and Ctrl+S do not shift the screen", async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await setMode(page, "read-only");
@@ -172,19 +296,23 @@ test.describe("v2.17.0 view-only and recovery", () => {
     await expect(page.locator(".view-only-banner")).toHaveCount(1);
     const before = await screenBox(page);
     await page.keyboard.press("Control+S");
-    await expect(page.locator(".view-only-toast")).toBeVisible();
+    await expect(page.locator(".view-only-banner")).toContainText(
+      /Changes cannot be saved in View-Only mode/i
+    );
+    await expect(page.locator(".view-only-toast")).toHaveCount(0);
     await expect(page.locator(".view-only-banner")).toHaveCount(1);
-    await expect(page.locator(".view-only-notice")).toHaveCount(0);
     const afterSave = await screenBox(page);
     expect(afterSave.top).toBe(before.top);
     expect(afterSave.height).toBe(before.height);
     await page.keyboard.press("Escape");
-    await expect(page.locator(".view-only-toast")).toHaveCount(0);
+    await expect(page.locator(".view-only-banner")).toContainText(/View-Only mode/i);
 
     await page.keyboard.press("Control+S");
-    await expect(page.locator(".view-only-toast")).toBeVisible();
+    await expect(page.locator(".view-only-banner")).toContainText(
+      /Changes cannot be saved in View-Only mode/i
+    );
     await page.getByRole("button", { name: /3\.\s*Invoice Process/i }).click();
-    await expect(page.locator(".view-only-toast")).toHaveCount(0);
+    await expect(page.locator(".view-only-banner")).toContainText(/View-Only mode/i);
 
     await page.goto("/");
     const beforeRetry = await screenBox(page);
@@ -205,7 +333,10 @@ test.describe("v2.17.0 view-only and recovery", () => {
       "Retry failed — the database file is still unreadable."
     );
     const pathHits = await page.getByText("C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db").count();
-    expect(pathHits).toBeLessThanOrEqual(2);
+    expect(pathHits).toBe(1);
+    await expect(page.locator(".db-recovery-reason")).not.toContainText(
+      "C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db"
+    );
   });
 
   test("settings switch to a writable database clears view-only mode", async ({
