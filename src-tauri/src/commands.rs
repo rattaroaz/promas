@@ -1,4 +1,4 @@
-use crate::db::DbState;
+use crate::db::{require_readable, require_writable, DbState, DbStatus};
 use crate::import::import_promas_folder;
 use crate::models::*;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -9,11 +9,21 @@ fn map_err(e: impl ToString) -> String {
     e.to_string()
 }
 
+fn lock_read(state: &DbState) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>, String> {
+    require_readable(state)?;
+    state.conn.lock().map_err(map_err)
+}
+
+fn lock_write(state: &DbState) -> Result<std::sync::MutexGuard<'_, rusqlite::Connection>, String> {
+    require_writable(state)?;
+    state.conn.lock().map_err(map_err)
+}
+
 // ─── System ───────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_sysdata(state: State<DbState>) -> Result<SysData, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     conn.query_row(
         "SELECT company,address1,address2,city,zip,close_date,next_invoice,next_order,next_estimate,terms_days,interest_rate FROM sysdata WHERE id=1",
         [],
@@ -38,7 +48,7 @@ pub fn get_sysdata(state: State<DbState>) -> Result<SysData, String> {
 
 #[tauri::command]
 pub fn save_sysdata(state: State<DbState>, data: SysData) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         r#"UPDATE sysdata SET company=?,address1=?,address2=?,city=?,zip=?,close_date=?,
            next_invoice=?,next_order=?,next_estimate=?,terms_days=?,interest_rate=? WHERE id=1"#,
@@ -98,7 +108,7 @@ fn map_invoice(r: &rusqlite::Row<'_>) -> rusqlite::Result<Invoice> {
 
 #[tauri::command]
 pub fn list_companies(state: State<DbState>, params: ListParams) -> Result<Vec<Company>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let limit = params.limit.unwrap_or(500);
@@ -158,7 +168,7 @@ pub fn list_companies(state: State<DbState>, params: ListParams) -> Result<Vec<C
 
 #[tauri::command]
 pub fn get_company(state: State<DbState>, company_no: String) -> Result<Option<Company>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     conn.query_row(
         r#"SELECT company_no,name,class,street,city,state,zip,phone,phone2,phone3,phone4,
            contact,enter_date,page_map,last_pro_id,memo,voided FROM companies WHERE company_no=?"#,
@@ -204,13 +214,13 @@ fn next_company_no_conn(conn: &Connection) -> Result<String, String> {
 
 #[tauri::command]
 pub fn next_company_no(state: State<DbState>) -> Result<String, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     next_company_no_conn(&conn)
 }
 
 #[tauri::command]
 pub fn save_company(state: State<DbState>, mut company: Company) -> Result<String, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     if company.company_no.trim().is_empty() {
         company.company_no = next_company_no_conn(&conn)?;
     }
@@ -251,7 +261,7 @@ pub fn save_company(state: State<DbState>, mut company: Company) -> Result<Strin
 
 #[tauri::command]
 pub fn delete_company(state: State<DbState>, company_no: String) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         "UPDATE companies SET voided=1 WHERE company_no=?",
         params![company_no],
@@ -264,7 +274,7 @@ pub fn delete_company(state: State<DbState>, company_no: String) -> Result<(), S
 
 #[tauri::command]
 pub fn list_properties(state: State<DbState>, params: ListParams) -> Result<Vec<Property>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let company_no = params.company_no.unwrap_or_default();
@@ -321,7 +331,7 @@ pub fn list_properties(state: State<DbState>, params: ListParams) -> Result<Vec<
 
 #[tauri::command]
 pub fn save_property(state: State<DbState>, property: Property) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         r#"INSERT INTO properties
            (company_no,pro_no,name,class,street,city,state,zip,phone,phone2,
@@ -364,7 +374,7 @@ pub fn save_property(state: State<DbState>, property: Property) -> Result<(), St
 
 #[tauri::command]
 pub fn list_employees(state: State<DbState>, params: ListParams) -> Result<Vec<Employee>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let mut stmt = conn
@@ -403,7 +413,7 @@ pub fn list_employees(state: State<DbState>, params: ListParams) -> Result<Vec<E
 
 #[tauri::command]
 pub fn save_employee(state: State<DbState>, employee: Employee) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         r#"INSERT INTO employees
            (emp_no,name,class,street,city,state,zip,phone,contact,enter_date,commission,ssno,birth_date,voided)
@@ -436,7 +446,7 @@ pub fn save_employee(state: State<DbState>, employee: Employee) -> Result<(), St
 
 #[tauri::command]
 pub fn delete_employee(state: State<DbState>, emp_no: String) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         "UPDATE employees SET voided=1 WHERE emp_no=?",
         params![emp_no],
@@ -571,7 +581,7 @@ pub fn remove_work_person(conn: &Connection, name: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn list_work_persons(state: State<DbState>) -> Result<Vec<WorkPerson>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     list_work_person_records(&conn)
 }
 
@@ -580,14 +590,14 @@ pub fn save_work_person(
     state: State<DbState>,
     person: WorkPerson,
 ) -> Result<Vec<WorkPerson>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     write_work_person(&conn, &person)?;
     list_work_person_records(&conn)
 }
 
 #[tauri::command]
 pub fn delete_work_person(state: State<DbState>, name: String) -> Result<Vec<WorkPerson>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     remove_work_person(&conn, &name)?;
     list_work_person_records(&conn)
 }
@@ -625,7 +635,7 @@ pub fn list_job_description_records(conn: &Connection) -> Result<Vec<JobDescript
              FROM job_descriptions ORDER BY sort_order, description COLLATE NOCASE",
         )
         .map_err(map_err)?;
-    let rows = stmt.query_map([], |r| job_from_row(r)).map_err(map_err)?;
+    let rows = stmt.query_map([], job_from_row).map_err(map_err)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(map_err)
 }
 
@@ -720,7 +730,7 @@ pub fn remove_job_description(conn: &Connection, description: &str) -> Result<()
 
 #[tauri::command]
 pub fn list_job_descriptions(state: State<DbState>) -> Result<Vec<JobDescription>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     list_job_description_records(&conn)
 }
 
@@ -729,7 +739,7 @@ pub fn save_job_description(
     state: State<DbState>,
     job: JobDescription,
 ) -> Result<Vec<JobDescription>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     write_job_description(&conn, &job)?;
     list_job_description_records(&conn)
 }
@@ -739,7 +749,7 @@ pub fn delete_job_description(
     state: State<DbState>,
     description: String,
 ) -> Result<Vec<JobDescription>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     remove_job_description(&conn, &description)?;
     list_job_description_records(&conn)
 }
@@ -762,7 +772,7 @@ fn list_paint_supply_names(conn: &rusqlite::Connection) -> Result<Vec<String>, S
 
 #[tauri::command]
 pub fn list_paint_supply_cos(state: State<DbState>) -> Result<Vec<String>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     list_paint_supply_names(&conn)
 }
 
@@ -772,7 +782,7 @@ pub fn save_paint_supply_co(state: State<DbState>, name: String) -> Result<Vec<S
     if name.is_empty() {
         return Err("Paint supply company required".into());
     }
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     let next: i64 = conn
         .query_row(
             "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM paint_supply_cos",
@@ -790,7 +800,7 @@ pub fn save_paint_supply_co(state: State<DbState>, name: String) -> Result<Vec<S
 
 #[tauri::command]
 pub fn delete_paint_supply_co(state: State<DbState>, name: String) -> Result<Vec<String>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     remove_paint_supply_co(&conn, &name)?;
     list_paint_supply_names(&conn)
 }
@@ -847,20 +857,20 @@ fn remove_catalog_name(conn: &Connection, table: &str, name: &str) -> Result<(),
 
 #[tauri::command]
 pub fn list_unit_sizes(state: State<DbState>) -> Result<Vec<String>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     list_catalog_names(&conn, "unit_sizes")
 }
 
 #[tauri::command]
 pub fn save_unit_size(state: State<DbState>, name: String) -> Result<Vec<String>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     write_catalog_name(&conn, "unit_sizes", &name, "Unit size required")?;
     list_catalog_names(&conn, "unit_sizes")
 }
 
 #[tauri::command]
 pub fn delete_unit_size(state: State<DbState>, name: String) -> Result<Vec<String>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     remove_catalog_name(&conn, "unit_sizes", &name)?;
     list_catalog_names(&conn, "unit_sizes")
 }
@@ -869,7 +879,7 @@ pub fn delete_unit_size(state: State<DbState>, name: String) -> Result<Vec<Strin
 
 #[tauri::command]
 pub fn list_work_types(state: State<DbState>, params: ListParams) -> Result<Vec<WorkType>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let mut stmt = conn
@@ -896,7 +906,7 @@ pub fn list_work_types(state: State<DbState>, params: ListParams) -> Result<Vec<
 
 #[tauri::command]
 pub fn save_work_type(state: State<DbState>, work_type: WorkType) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         r#"INSERT INTO work_types (code_no,work_type,description,price,voided)
            VALUES (?,?,?,?,?)
@@ -917,7 +927,7 @@ pub fn save_work_type(state: State<DbState>, work_type: WorkType) -> Result<(), 
 
 #[tauri::command]
 pub fn delete_work_type(state: State<DbState>, code_no: String) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         "UPDATE work_types SET voided=1 WHERE code_no=?",
         params![code_no],
@@ -930,7 +940,7 @@ pub fn delete_work_type(state: State<DbState>, code_no: String) -> Result<(), St
 
 #[tauri::command]
 pub fn list_invoices(state: State<DbState>, params: ListParams) -> Result<Vec<Invoice>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let company_no = params.company_no.unwrap_or_default();
@@ -990,7 +1000,7 @@ pub fn get_invoice(
     sales_date: String,
     invoice: i64,
 ) -> Result<Option<InvoiceWithLines>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let inv = conn
         .query_row(
             r#"SELECT i.company_no,i.pro_no,i.sales_date,i.invoice,i.order_no,i.order_date,i.order_man,
@@ -1060,7 +1070,7 @@ pub fn get_invoice(
 
 #[tauri::command]
 pub fn save_invoice(state: State<DbState>, data: InvoiceWithLines) -> Result<i64, String> {
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     crate::ops::save_invoice(&mut conn, data)
 }
 
@@ -1072,7 +1082,7 @@ pub fn void_invoice(
     sales_date: String,
     invoice: i64,
 ) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     crate::ops::void_invoice(&conn, &company_no, &pro_no, &sales_date, invoice)
 }
 
@@ -1083,19 +1093,19 @@ pub fn list_cash_receipts(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<CashReceipt>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::list_cash_receipts(&conn, &params)
 }
 
 #[tauri::command]
 pub fn save_cash_receipt(state: State<DbState>, receipt: CashReceipt) -> Result<(), String> {
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     crate::ops::save_cash_receipt(&mut conn, receipt)
 }
 
 #[tauri::command]
 pub fn delete_cash_receipt(state: State<DbState>, id: i64) -> Result<(), String> {
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     crate::ops::delete_cash_receipt(&mut conn, id)
 }
 
@@ -1106,7 +1116,7 @@ pub fn list_work_orders(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<WorkOrder>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let include_voided = params.include_voided.unwrap_or(false);
     let search = params.search.unwrap_or_default();
     let company_no = params.company_no.unwrap_or_default();
@@ -1161,7 +1171,7 @@ pub fn list_work_orders(
 
 #[tauri::command]
 pub fn save_work_order(state: State<DbState>, data: WorkOrderWithLines) -> Result<i64, String> {
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     crate::ops::save_work_order(&mut conn, data)
 }
 
@@ -1173,7 +1183,7 @@ pub fn get_work_order(
     order_date: String,
     order_no: i64,
 ) -> Result<Option<WorkOrderWithLines>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::get_work_order(&conn, &company_no, &pro_no, &order_date, order_no)
 }
 
@@ -1185,7 +1195,7 @@ pub fn void_work_order(
     order_date: String,
     order_no: i64,
 ) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     crate::ops::void_work_order(&conn, &company_no, &pro_no, &order_date, order_no)
 }
 
@@ -1193,13 +1203,13 @@ pub fn void_work_order(
 
 #[tauri::command]
 pub fn list_materials(state: State<DbState>, params: ListParams) -> Result<Vec<Material>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::list_materials(&conn, &params)
 }
 
 #[tauri::command]
 pub fn save_material(state: State<DbState>, material: Material) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     if let Some(id) = material.id {
         conn.execute(
             r#"UPDATE materials SET emp_no=?,description=?,mat_date=?,amount=?,status=?,voided=? WHERE id=?"#,
@@ -1234,7 +1244,7 @@ pub fn save_material(state: State<DbState>, material: Material) -> Result<(), St
 
 #[tauri::command]
 pub fn delete_material(state: State<DbState>, id: i64) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute("UPDATE materials SET voided=1 WHERE id=?", params![id])
         .map_err(map_err)?;
     Ok(())
@@ -1248,7 +1258,7 @@ pub fn report_aging(
     as_of: Option<String>,
     search: Option<String>,
 ) -> Result<Vec<AgingRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_aging(&conn, as_of, search)
 }
 
@@ -1257,7 +1267,7 @@ pub fn report_sales_analysis(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<SalesAnalysisRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_sales_analysis(&conn, &params)
 }
 
@@ -1266,7 +1276,7 @@ pub fn report_payroll(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<PayrollRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_payroll(&conn, &params)
 }
 
@@ -1275,7 +1285,7 @@ pub fn report_paint_usage(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<PaintUsageRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_paint_usage(&conn, &params)
 }
 
@@ -1284,7 +1294,7 @@ pub fn report_worker_wages(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<WorkerWageRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_worker_wages(&conn, &params)
 }
 
@@ -1293,7 +1303,7 @@ pub fn report_worker_wages(
 #[tauri::command]
 pub fn import_dbf_folder(state: State<DbState>, folder: String) -> Result<ImportResult, String> {
     log::info!(target: "promas::db", "import_dbf_folder {folder}");
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     let path = PathBuf::from(&folder);
     let promas = crate::import::resolve_promas_data_dir(&path)?;
     log::info!(
@@ -1318,6 +1328,23 @@ pub fn get_db_path(app: tauri::AppHandle) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
+#[tauri::command]
+pub fn get_db_status(state: State<DbState>) -> Result<DbStatus, String> {
+    state.snapshot_status()
+}
+
+/// Try read/write again (and pending migrations). Falls back to view-only or
+/// unreadable without restarting the app.
+#[tauri::command]
+pub fn retry_db_open(app: tauri::AppHandle, state: State<DbState>) -> Result<DbStatus, String> {
+    let path = crate::db::resolve_db_path(&app)?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    log::info!(target: "promas::db", "retry_db_open {}", path.display());
+    crate::db::reopen_into(&state, &path)
+}
+
 fn vacuum_into(state: &State<DbState>, dest_path: &str) -> Result<(), String> {
     let dest = PathBuf::from(dest_path);
     if let Some(parent) = dest.parent() {
@@ -1326,7 +1353,7 @@ fn vacuum_into(state: &State<DbState>, dest_path: &str) -> Result<(), String> {
     if dest.exists() {
         std::fs::remove_file(&dest).map_err(|e| format!("remove existing file: {e}"))?;
     }
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(state)?;
     conn.execute("VACUUM INTO ?1", [dest.display().to_string()])
         .map_err(|e| format!("backup database: {e}"))?;
     Ok(())
@@ -1371,6 +1398,8 @@ pub fn set_db_location(
     // applies CREATE IF NOT EXISTS schema; it does not replace file contents.
     if current != new_path || !existed {
         crate::db::with_db_closed(&state, &new_path, &current, || Ok(()))?;
+    } else {
+        crate::db::reopen_into(&state, &new_path)?;
     }
 
     crate::db::save_db_location(&app, &new_path)?;
@@ -1399,6 +1428,7 @@ pub fn import_database(
     source_path: String,
 ) -> Result<String, String> {
     log::info!(target: "promas::db", "import_database from {source_path}");
+    require_writable(&state)?;
     let source = PathBuf::from(&source_path);
     let current = crate::db::resolve_db_path(&app)?;
 
@@ -1413,7 +1443,7 @@ pub fn import_database(
 
 #[tauri::command]
 pub fn list_estimates(state: State<DbState>, params: ListParams) -> Result<Vec<Estimate>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let company_no = params.company_no.unwrap_or_default();
     let include_voided = params.include_voided.unwrap_or(false);
     let mut stmt = conn
@@ -1444,13 +1474,13 @@ pub fn list_estimates(state: State<DbState>, params: ListParams) -> Result<Vec<E
 
 #[tauri::command]
 pub fn save_estimate(state: State<DbState>, estimate: Estimate) -> Result<i64, String> {
-    let mut conn = state.0.lock().map_err(map_err)?;
+    let mut conn = lock_write(&state)?;
     crate::ops::save_estimate(&mut conn, estimate)
 }
 
 #[tauri::command]
 pub fn void_estimate(state: State<DbState>, id: i64) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         "UPDATE estimates SET voided=1, status='V' WHERE id=?",
         params![id],
@@ -1463,7 +1493,7 @@ pub fn void_estimate(state: State<DbState>, id: i64) -> Result<(), String> {
 
 #[tauri::command]
 pub fn list_forms(state: State<DbState>) -> Result<Vec<FormRecord>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     let mut stmt = conn
         .prepare("SELECT form_no, content FROM forms ORDER BY form_no")
         .map_err(map_err)?;
@@ -1480,7 +1510,7 @@ pub fn list_forms(state: State<DbState>) -> Result<Vec<FormRecord>, String> {
 
 #[tauri::command]
 pub fn save_form(state: State<DbState>, form: FormRecord) -> Result<(), String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     conn.execute(
         r#"INSERT INTO forms (form_no, content) VALUES (?,?)
            ON CONFLICT(form_no) DO UPDATE SET content=excluded.content"#,
@@ -1494,7 +1524,7 @@ pub fn save_form(state: State<DbState>, form: FormRecord) -> Result<(), String> 
 
 #[tauri::command]
 pub fn reindex_data_files(state: State<DbState>) -> Result<String, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_write(&state)?;
     // SQLite equivalent of Clipper REINDEX on all .NTX files
     conn.execute_batch(
         r#"
@@ -1513,7 +1543,7 @@ pub fn report_missing_invoices(
     state: State<DbState>,
     params: ListParams,
 ) -> Result<Vec<MissingInvoiceRow>, String> {
-    let conn = state.0.lock().map_err(map_err)?;
+    let conn = lock_read(&state)?;
     crate::ops::report_missing_invoices(&conn, &params)
 }
 

@@ -274,12 +274,98 @@ const fixtureInvoice = {
   propertyStreet: null,
 };
 
+const VIEW_ONLY_WRITE_ERROR =
+  "Promas is in View-Only mode because the database is read-only. Click Retry once syncing finishes to make changes.";
+
+const WRITE_COMMANDS = new Set([
+  "save_sysdata",
+  "save_company",
+  "delete_company",
+  "save_property",
+  "save_employee",
+  "delete_employee",
+  "save_work_person",
+  "delete_work_person",
+  "save_job_description",
+  "delete_job_description",
+  "save_paint_supply_co",
+  "delete_paint_supply_co",
+  "save_unit_size",
+  "delete_unit_size",
+  "save_work_type",
+  "delete_work_type",
+  "save_invoice",
+  "void_invoice",
+  "save_cash_receipt",
+  "delete_cash_receipt",
+  "save_work_order",
+  "void_work_order",
+  "save_material",
+  "delete_material",
+  "save_estimate",
+  "void_estimate",
+  "save_form",
+  "reindex_data_files",
+  "import_dbf_folder",
+  "import_database",
+]);
+
+function e2eDbMode(): "read-write" | "read-only" | "unreadable" {
+  try {
+    const mode = sessionStorage.getItem("e2e-db-mode");
+    if (mode === "read-only" || mode === "unreadable") return mode;
+  } catch {
+    /* sessionStorage is missing when this module is read outside a document. */
+  }
+  return "read-write";
+}
+
+function e2eDbStatus() {
+  const mode = e2eDbMode();
+  const dbPath =
+    mode === "unreadable"
+      ? "C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db"
+      : "C:\\mock\\promas.db";
+  const reason =
+    mode === "read-only"
+      ? "The database file is syncing or locked."
+      : mode === "unreadable"
+        ? "The database file is missing or cannot be created: C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db."
+        : "";
+  return { mode, dbPath, reason };
+}
+
 export async function invoke<T = unknown>(
   cmd: string,
   _args?: Record<string, unknown>
 ): Promise<T> {
+  if (cmd === "get_db_status") {
+    return e2eDbStatus() as T;
+  }
+  if (cmd === "retry_db_open") {
+    try {
+      if (sessionStorage.getItem("e2e-retry-ok") === "1") {
+        sessionStorage.setItem("e2e-db-mode", "read-write");
+      }
+    } catch {
+      /* ignore */
+    }
+    return e2eDbStatus() as T;
+  }
+  if (WRITE_COMMANDS.has(cmd) && e2eDbMode() !== "read-write") {
+    throw new Error(VIEW_ONLY_WRITE_ERROR);
+  }
   if (cmd === "get_db_path") {
-    return "C:\\mock\\promas.db" as T;
+    return e2eDbStatus().dbPath as T;
+  }
+  if (cmd === "set_db_location") {
+    const path = String(_args?.path ?? "C:\\mock\\promas.db");
+    try {
+      sessionStorage.setItem("e2e-db-mode", "read-write");
+    } catch {
+      /* ignore */
+    }
+    return { path, created: false } as T;
   }
   if (cmd === "get_backend_diagnostics") {
     return {

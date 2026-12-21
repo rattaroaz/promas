@@ -1,19 +1,133 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OpenFlags, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-pub struct DbState(pub Mutex<Connection>);
+/// How the live database was opened.
+pub const MODE_READ_WRITE: &str = "read-write";
+pub const MODE_READ_ONLY: &str = "read-only";
+pub const MODE_UNREADABLE: &str = "unreadable";
+
+pub const VIEW_ONLY_WRITE_ERROR: &str = "Promas is in View-Only mode because the database is read-only. Click Retry once syncing finishes to make changes.";
+pub const UNREADABLE_WRITE_ERROR: &str = "Promas cannot change data because the database cannot be read. Use Retry or Change Database on the recovery screen.";
+pub const UNREADABLE_READ_ERROR: &str = "Promas cannot read the database. Use Retry or Change Database on the recovery screen.";
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(4000);
+const STARTUP_ATTEMPTS: u32 = 5;
+const STARTUP_BACKOFF_MS: [u64; 4] = [200, 400, 700, 1000];
+
+/// Live SQLite handle plus the mode the UI and write-guard consult.
+pub struct DbState {
+    pub conn: Mutex<Connection>,
+    pub status: Mutex<DbStatus>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DbStatus {
+    pub mode: String,
+    pub db_path: String,
+    pub reason: String,
+}
+
+impl DbStatus {
+    pub fn read_write(path: &Path) -> Self {
+        Self {
+            mode: MODE_READ_WRITE.into(),
+            db_path: path.display().to_string(),
+            reason: String::new(),
+        }
+    }
+
+    pub fn read_only(path: &Path, reason: impl Into<String>) -> Self {
+        Self {
+            mode: MODE_READ_ONLY.into(),
+            db_path: path.display().to_string(),
+            reason: reason.into(),
+        }
+    }
+
+    pub fn unreadable(path: &Path, reason: impl Into<String>) -> Self {
+        Self {
+            mode: MODE_UNREADABLE.into(),
+            db_path: path.display().to_string(),
+            reason: reason.into(),
+        }
+    }
+}
+
+impl DbState {
+    pub fn from_open(conn: Connection, status: DbStatus) -> Self {
+        Self {
+            conn: Mutex::new(conn),
+            status: Mutex::new(status),
+        }
+    }
+
+    pub fn snapshot_status(&self) -> Result<DbStatus, String> {
+        self.status
+            .lock()
+            .map(|g| g.clone())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn replace_open(&self, conn: Connection, status: DbStatus) -> Result<(), String> {
+        {
+            let mut slot = self.conn.lock().map_err(|e| e.to_string())?;
+            *slot = conn;
+        }
+        {
+            let mut slot = self.status.lock().map_err(|e| e.to_string())?;
+            *slot = status;
+        }
+        Ok(())
+    }
+}
 
 const DB_LOCATION_FILE: &str = "db_location.txt";
 const DEFAULT_DB_NAME: &str = "promas.db";
 
-pub fn init_db(app: &AppHandle) -> Result<Connection, String> {
-    let db_path = resolve_db_path(app)?;
-    if let Some(parent) = db_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create data dir: {e}"))?;
+/// Open the configured database. Never returns Err: a read-only file becomes
+/// View-Only, and a missing/corrupt file becomes Unreadable so the window
+/// can still open.
+pub fn init_db(app: &AppHandle) -> DbState {
+    match resolve_db_path(app) {
+        Ok(db_path) => {
+            if let Some(parent) = db_path.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    log::warn!(
+                        target: "promas::db",
+                        "create data dir {}: {e}",
+                        parent.display()
+                    );
+                }
+            }
+            open_database_state(&db_path)
+        }
+        Err(e) => {
+            log::error!(target: "promas::db", "resolve db path failed: {e}");
+            unreadable_state(Path::new(""), e)
+        }
     }
-    open_and_migrate(&db_path)
+}
+
+pub fn require_writable(state: &DbState) -> Result<(), String> {
+    let status = state.snapshot_status()?;
+    match status.mode.as_str() {
+        MODE_READ_WRITE => Ok(()),
+        MODE_READ_ONLY => Err(VIEW_ONLY_WRITE_ERROR.into()),
+        _ => Err(UNREADABLE_WRITE_ERROR.into()),
+    }
+}
+
+pub fn require_readable(state: &DbState) -> Result<(), String> {
+    let status = state.snapshot_status()?;
+    if status.mode == MODE_UNREADABLE {
+        Err(UNREADABLE_READ_ERROR.into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Validate / normalize a user-chosen database file path (not a folder).
@@ -132,13 +246,15 @@ pub fn with_db_closed<F, T>(
 where
     F: FnOnce() -> Result<T, String>,
 {
-    let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-    let _ = guard.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-    let old = std::mem::replace(
-        &mut *guard,
-        Connection::open_in_memory().map_err(|e| format!("temp db: {e}"))?,
-    );
-    drop(old);
+    {
+        let mut guard = state.conn.lock().map_err(|e| e.to_string())?;
+        let _ = guard.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let old = std::mem::replace(
+            &mut *guard,
+            Connection::open_in_memory().map_err(|e| format!("temp db: {e}"))?,
+        );
+        drop(old);
+    }
 
     let result = op();
     let reopen = if result.is_ok() {
@@ -146,16 +262,153 @@ where
     } else {
         reopen_on_err
     };
-    *guard = open_and_migrate(reopen)?;
+    let next = open_database_state(reopen);
+    let status = next.snapshot_status()?;
+    let conn = next
+        .conn
+        .into_inner()
+        .map_err(|e| e.to_string())?;
+    state.replace_open(conn, status)?;
     result
 }
 
 pub fn open_and_migrate(path: &Path) -> Result<Connection, String> {
+    open_readwrite(path)
+}
+
+/// Retry read/write, then fall back to read-only, then unreadable.
+pub fn open_database_state(path: &Path) -> DbState {
+    match open_with_fallback(path) {
+        Ok((conn, status)) => DbState::from_open(conn, status),
+        Err(reason) => unreadable_state(path, reason),
+    }
+}
+
+/// Re-open `path` into an existing `DbState` (Retry / Change Database).
+pub fn reopen_into(state: &DbState, path: &Path) -> Result<DbStatus, String> {
+    {
+        let mut guard = state.conn.lock().map_err(|e| e.to_string())?;
+        let _ = guard.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let old = std::mem::replace(
+            &mut *guard,
+            Connection::open_in_memory().map_err(|e| format!("temp db: {e}"))?,
+        );
+        drop(old);
+    }
+    let next = open_database_state(path);
+    let status = next.snapshot_status()?;
+    let conn = next.conn.into_inner().map_err(|e| e.to_string())?;
+    state.replace_open(conn, status.clone())?;
+    Ok(status)
+}
+
+fn open_with_fallback(path: &Path) -> Result<(Connection, DbStatus), String> {
+    let mut last_err = String::new();
+    for attempt in 1..=STARTUP_ATTEMPTS {
+        match open_readwrite(path) {
+            Ok(conn) => {
+                log::info!(
+                    target: "promas::db",
+                    "database ready read-write {} (attempt {attempt})",
+                    path.display()
+                );
+                return Ok((conn, DbStatus::read_write(path)));
+            }
+            Err(e) => {
+                last_err = e;
+                log::warn!(
+                    target: "promas::db",
+                    "read-write open attempt {attempt}/{STARTUP_ATTEMPTS} failed {}: {last_err}",
+                    path.display()
+                );
+                if attempt < STARTUP_ATTEMPTS && is_transient_db_error(&last_err) {
+                    let backoff = STARTUP_BACKOFF_MS
+                        .get((attempt - 1) as usize)
+                        .copied()
+                        .unwrap_or(1000);
+                    std::thread::sleep(Duration::from_millis(backoff));
+                    continue;
+                }
+                if !is_transient_db_error(&last_err) && !is_readonly_error(&last_err) {
+                    break;
+                }
+            }
+        }
+    }
+
+    if path.is_file() {
+        match open_readonly(path) {
+            Ok(conn) => {
+                let reason = readonly_reason(&last_err);
+                log::warn!(
+                    target: "promas::db",
+                    "opened view-only {}: {reason}",
+                    path.display()
+                );
+                return Ok((conn, DbStatus::read_only(path, reason)));
+            }
+            Err(e) => {
+                last_err = format!("{last_err}; read-only open failed: {e}");
+            }
+        }
+    }
+
+    Err(unreadable_reason(path, &last_err))
+}
+
+/// SQLite copies a read-only main database's mode onto `-shm`. After the
+/// main file is writable again, Retry must restore sidecar writes or the
+/// schema migrate still fails with "readonly database".
+fn restore_writable_sidecars(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let writable_main = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .is_ok();
+    if !writable_main {
+        return;
+    }
+    for suffix in ["-wal", "-shm"] {
+        let side = PathBuf::from(format!("{}{suffix}", path.display()));
+        if !side.exists() {
+            continue;
+        }
+        if std::fs::OpenOptions::new().write(true).open(&side).is_ok() {
+            continue;
+        }
+        if let Ok(meta) = std::fs::metadata(&side) {
+            let mut perms = meta.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                perms.set_mode(perms.mode() | 0o200);
+            }
+            #[cfg(not(unix))]
+            {
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+            }
+            if let Err(e) = std::fs::set_permissions(&side, perms) {
+                log::warn!(
+                    target: "promas::db",
+                    "could not restore write permission on {}: {e}",
+                    side.display()
+                );
+            }
+        }
+    }
+}
+
+fn open_readwrite(path: &Path) -> Result<Connection, String> {
     log::info!(target: "promas::db", "opening database {}", path.display());
+    restore_writable_sidecars(path);
     let conn = Connection::open(path).map_err(|e| {
         log::error!(target: "promas::db", "open failed {}: {e}", path.display());
         format!("open db: {e}")
     })?;
+    apply_busy_timeout(&conn)?;
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")
         .map_err(|e| format!("pragma: {e}"))?;
     crate::search::register_search(&conn)?;
@@ -165,6 +418,118 @@ pub fn open_and_migrate(path: &Path) -> Result<Connection, String> {
     })?;
     log::info!(target: "promas::db", "database ready {}", path.display());
     Ok(conn)
+}
+
+fn open_readonly(path: &Path) -> Result<Connection, String> {
+    match try_readonly_file(path) {
+        Ok(conn) => Ok(conn),
+        Err(first) => {
+            log::warn!(
+                target: "promas::db",
+                "read-only open/probe failed {}: {first}; trying immutable URI",
+                path.display()
+            );
+            try_readonly_immutable(path).map_err(|e| {
+                format!("read-only open: {first}; immutable open: {e}")
+            })
+        }
+    }
+}
+
+fn try_readonly_file(path: &Path) -> Result<Connection, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| format!("SQLITE_OPEN_READ_ONLY: {e}"))?;
+    finish_readonly(conn)
+}
+
+fn try_readonly_immutable(path: &Path) -> Result<Connection, String> {
+    let uri = sqlite_immutable_uri(path);
+    let uri_flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(&uri, uri_flags)
+        .map_err(|e| format!("immutable URI: {e}"))?;
+    finish_readonly(conn)
+}
+
+fn finish_readonly(conn: Connection) -> Result<Connection, String> {
+    apply_busy_timeout(&conn)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA query_only = ON;")
+        .map_err(|e| format!("pragma: {e}"))?;
+    crate::search::register_search(&conn)?;
+    // Confirm the file is a readable PROMAS database.
+    conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+        .map_err(|e| format!("read-only probe: {e}"))?;
+    Ok(conn)
+}
+
+fn apply_busy_timeout(conn: &Connection) -> Result<(), String> {
+    conn.busy_timeout(BUSY_TIMEOUT)
+        .map_err(|e| format!("busy_timeout: {e}"))
+}
+
+fn sqlite_immutable_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let encoded = raw
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23")
+        .replace(' ', "%20");
+    if encoded.starts_with('/') {
+        format!("file://{encoded}?mode=ro&immutable=1")
+    } else {
+        format!("file:///{encoded}?mode=ro&immutable=1")
+    }
+}
+
+fn is_transient_db_error(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("busy")
+        || e.contains("locked")
+        || e.contains("readonly")
+        || e.contains("read-only")
+        || e.contains("unable to open")
+        || e.contains("database is locked")
+}
+
+fn is_readonly_error(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("readonly") || e.contains("read-only") || e.contains("attempt to write a readonly")
+}
+
+fn readonly_reason(last_err: &str) -> String {
+    if is_readonly_error(last_err) {
+        "The database file is read-only (it may be syncing or locked).".into()
+    } else if last_err.to_lowercase().contains("busy") || last_err.to_lowercase().contains("locked") {
+        "The database is busy or locked (it may be syncing).".into()
+    } else {
+        format!("Promas could not write to the database ({last_err}).")
+    }
+}
+
+fn unreadable_reason(path: &Path, last_err: &str) -> String {
+    if path.as_os_str().is_empty() {
+        return format!("Promas could not find the database path. {last_err}");
+    }
+    if !path.exists() {
+        return format!(
+            "The database file is missing or cannot be created: {}.",
+            path.display()
+        );
+    }
+    format!(
+        "Promas could not read the database at {}. The file may be damaged or blocked by permissions.",
+        path.display()
+    )
+}
+
+fn unreadable_state(path: &Path, reason: String) -> DbState {
+    let conn = Connection::open_in_memory().unwrap_or_else(|_| {
+        Connection::open_in_memory().expect("in-memory sqlite")
+    });
+    let _ = apply_busy_timeout(&conn);
+    DbState::from_open(conn, DbStatus::unreadable(path, reason))
 }
 
 fn create_schema(conn: &Connection) -> Result<()> {
@@ -721,7 +1086,6 @@ fn seed_unit_sizes(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[test]
     fn add_column_if_missing_is_idempotent() {
@@ -812,13 +1176,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("promas.db");
         let conn = open_and_migrate(&path).unwrap();
-        let state = DbState(Mutex::new(conn));
+        let state = DbState::from_open(conn, DbStatus::read_write(&path));
         with_db_closed(&state, &path, &path, || {
             assert!(path.exists());
             Ok::<_, String>(())
         })
         .unwrap();
-        let guard = state.0.lock().unwrap();
+        let guard = state.conn.lock().unwrap();
         let _: String = guard
             .query_row("SELECT company FROM sysdata WHERE id=1", [], |r| r.get(0))
             .unwrap();
@@ -872,12 +1236,12 @@ mod tests {
         drop(keep);
 
         let conn = open_and_migrate(&current).unwrap();
-        let state = DbState(Mutex::new(conn));
+        let state = DbState::from_open(conn, DbStatus::read_write(&current));
         // Switch to existing — must not wipe "Keep Me"
         with_db_closed(&state, &existing, &current, || Ok::<_, String>(())).unwrap();
 
         let company: String = state
-            .0
+            .conn
             .lock()
             .unwrap()
             .query_row("SELECT company FROM sysdata WHERE id=1", [], |r| r.get(0))
@@ -895,13 +1259,13 @@ mod tests {
         let current = dir.join("old.db");
         let new_path = dir.join("nested").join("new.db");
         let conn = open_and_migrate(&current).unwrap();
-        let state = DbState(Mutex::new(conn));
+        let state = DbState::from_open(conn, DbStatus::read_write(&current));
         assert!(!new_path.exists());
         ensure_db_parent(&new_path).unwrap();
         with_db_closed(&state, &new_path, &current, || Ok::<_, String>(())).unwrap();
         assert!(new_path.exists());
         let company: String = state
-            .0
+            .conn
             .lock()
             .unwrap()
             .query_row("SELECT company FROM sysdata WHERE id=1", [], |r| r.get(0))

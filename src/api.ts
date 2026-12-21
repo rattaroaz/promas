@@ -1,6 +1,14 @@
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { log, metrics, noteApiError, startSpan } from "./lib/observability";
 import { today } from "./dos/utils";
+import {
+  guardWriteCommand,
+  isDbStatus,
+  setCachedDbStatus,
+  type DbStatus,
+} from "./lib/dbMode";
+
+export type { DbStatus };
 
 /** Log successful invokes at info when they exceed this (ms). */
 const SLOW_API_MS = 500;
@@ -15,7 +23,14 @@ async function invoke<T>(
   const t0 =
     typeof performance !== "undefined" ? performance.now() : Date.now();
   try {
+    guardWriteCommand(cmd);
     const result = await rawInvoke<T>(cmd, args);
+    if (
+      (cmd === "get_db_status" || cmd === "retry_db_open") &&
+      isDbStatus(result)
+    ) {
+      setCachedDbStatus(result);
+    }
     const ms =
       (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     const rounded = Math.round(ms);
@@ -732,6 +747,8 @@ export const api = {
     return result;
   },
   getDbPath: () => invoke<string>("get_db_path"),
+  getDbStatus: () => invoke<DbStatus>("get_db_status"),
+  retryDbOpen: () => invoke<DbStatus>("retry_db_open"),
   backupDatabase: async (destPath: string) => {
     await invoke("backup_database", { destPath });
     log.info("db", "database backed up", { destPath });
@@ -745,11 +762,21 @@ export const api = {
       path: result.path,
       created: result.created,
     });
+    try {
+      await invoke<DbStatus>("get_db_status");
+    } catch {
+      /* Mode refresh is best-effort after a path change. */
+    }
     return result;
   },
   importDatabase: async (sourcePath: string) => {
     const path = await invoke<string>("import_database", { sourcePath });
     log.info("db", "database imported", { sourcePath, path });
+    try {
+      await invoke<DbStatus>("get_db_status");
+    } catch {
+      /* Mode refresh is best-effort after an import. */
+    }
     return path;
   },
   getBackendDiagnostics: () =>
