@@ -328,7 +328,7 @@ function e2eDbStatus() {
       : "C:\\mock\\promas.db";
   const reason =
     mode === "read-only"
-      ? "The database file is read-only (it may be syncing or locked)."
+      ? "The database file is syncing or locked."
       : mode === "unreadable"
         ? "The database file is missing or cannot be created: C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db."
         : "";

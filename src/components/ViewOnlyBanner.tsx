@@ -1,8 +1,11 @@
 import { useState } from "react";
 import type { DbStatus } from "../lib/dbMode";
 
+const BASE_COPY =
+  "View-Only mode: the database file is syncing or locked. Changes cannot be saved right now.";
+
 export function ViewOnlyBanner({
-  status,
+  status: _status,
   onRetry,
 }: {
   status: DbStatus;
@@ -18,12 +21,12 @@ export function ViewOnlyBanner({
     try {
       const next = await onRetry();
       if (next && next.mode === "read-only") {
-        setNote("Still View-Only. The database is not writable yet.");
+        setNote("Retry did not restore writes. Still View-Only.");
       } else if (next && next.mode === "unreadable") {
-        setNote(next.reason || "The database still cannot be read.");
+        setNote("Retry failed — the database file is still unreadable.");
       }
-    } catch (e) {
-      setNote(String(e));
+    } catch {
+      setNote("Retry failed — the database is still not writable.");
     } finally {
       setBusy(false);
     }
@@ -31,11 +34,7 @@ export function ViewOnlyBanner({
 
   return (
     <div className="view-only-banner" role="status" aria-live="polite">
-      <p className="view-only-banner-text">
-        View-Only: the database is read-only
-        {status.reason ? ` — ${status.reason}` : " (it may be syncing or locked)."}{" "}
-        Changes cannot be saved right now.
-      </p>
+      <p className="view-only-banner-text">{note || BASE_COPY}</p>
       <button
         type="button"
         className="dos-btn view-only-retry"
@@ -44,7 +43,6 @@ export function ViewOnlyBanner({
       >
         {busy ? "Retrying…" : "Retry"}
       </button>
-      {note ? <p className="view-only-banner-note">{note}</p> : null}
     </div>
   );
 }

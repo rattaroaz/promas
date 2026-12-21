@@ -37,6 +37,11 @@ vi.mock("./components/UpdateDialog", () => ({
   UpdateDialog: () => null,
 }));
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  open: vi.fn(),
+  save: vi.fn(),
+}));
+
 describe("App window close", () => {
   beforeEach(() => {
     invoke.mockReset();
@@ -80,6 +85,37 @@ describe("App window close", () => {
     renderApp(<App />);
     expect(await screen.findByRole("status")).toHaveTextContent(/View-Only/i);
     await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("clears the view-only banner after Settings switches to a writable database", async () => {
+    const user = userEvent.setup();
+    let mode: "read-only" | "read-write" = "read-only";
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_db_status") {
+        return {
+          mode,
+          dbPath: mode === "read-write" ? "D:\\data\\live.db" : "C:\\mock\\promas.db",
+          reason: mode === "read-only" ? "locked" : "",
+        };
+      }
+      if (cmd === "set_db_location") {
+        mode = "read-write";
+        return { path: "D:\\data\\live.db", created: false };
+      }
+      if (cmd === "get_db_path") return "C:\\mock\\promas.db";
+      if (cmd === "list_work_persons") return [];
+      return undefined;
+    });
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    vi.mocked(open).mockResolvedValue("D:\\data\\live.db");
+    renderApp(<App />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/View-Only/i);
+    await user.click(screen.getByRole("button", { name: /8\.\s*Settings/i }));
+    await user.click(screen.getByRole("button", { name: /Choose Location of Database/i }));
+    await user.click(screen.getByRole("button", { name: /Open Existing Database/i }));
     await waitFor(() => {
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });

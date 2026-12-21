@@ -5,6 +5,12 @@ import {
   undoDeleteCount,
   undoLastDelete,
 } from "../lib/undoDelete";
+import {
+  filterViewOnlyStatusKeys,
+  getCachedDbStatus,
+  subscribeDbStatus,
+  viewOnlyMessage,
+} from "../lib/dbMode";
 
 /** Map a status-bar key caption to a keyboard event useDosKeys understands. */
 export function statusKeyEvent(key: string): KeyboardEventInit | null {
@@ -148,7 +154,8 @@ export function StatusBar({
     undoDeleteCount
   );
   useEffect(() => mountUndoDeleteKeys(), []);
-  const ordered = orderStatusKeys(keys);
+  useSyncExternalStore(subscribeDbStatus, getCachedDbStatus, getCachedDbStatus);
+  const ordered = orderStatusKeys(filterViewOnlyStatusKeys(keys));
   return (
     <div className="dos-statusbar">
       {ordered.map((k, i) => (
@@ -225,12 +232,15 @@ export function Screen({
   left?: string;
   right?: string;
 }) {
+  useSyncExternalStore(subscribeDbStatus, getCachedDbStatus, getCachedDbStatus);
   return (
     <div className="dos-screen">
       <StatusBar keys={statusKeys ?? [{ key: "Esc", label: "Exit" }]} />
       {title && <TitleBar title={title} left={left} right={right} />}
       <div className="dos-content">{children}</div>
-      {!hideMessageBar && <MessageBar text={message ?? ""} kind={messageKind} />}
+      {!hideMessageBar && (
+        <MessageBar text={viewOnlyMessage(message ?? "")} kind={messageKind} />
+      )}
     </div>
   );
 }

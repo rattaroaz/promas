@@ -214,8 +214,12 @@ async function callEach() {
     rawInvoke.mockClear();
     const fn = api[method as keyof typeof api] as (...a: unknown[]) => Promise<unknown>;
     await fn(...(args as unknown[]));
-    expect(rawInvoke, method).toHaveBeenCalledTimes(1);
+    const refreshesStatus = method === "setDbLocation" || method === "importDatabase";
+    expect(rawInvoke, method).toHaveBeenCalledTimes(refreshesStatus ? 2 : 1);
     const [cmd, payload] = rawInvoke.mock.calls[0] as [string, Record<string, unknown>?];
+    if (refreshesStatus) {
+      expect(rawInvoke.mock.calls[1]?.[0]).toBe("get_db_status");
+    }
     sent.set(method, { cmd, args: payload ?? {} });
   }
   return sent;
@@ -348,11 +352,21 @@ describe("api argument shaping", () => {
     rawInvoke.mockResolvedValueOnce(1042);
     await expect(api.saveInvoice({ invoice: emptyInvoice(), lines: [] })).resolves.toBe(1042);
     rawInvoke.mockResolvedValueOnce({ path: "D:\\data\\promas.db", created: true });
+    rawInvoke.mockResolvedValueOnce({
+      mode: "read-write",
+      dbPath: "D:\\data\\promas.db",
+      reason: "",
+    });
     await expect(api.setDbLocation("D:\\data\\promas.db")).resolves.toEqual({
       path: "D:\\data\\promas.db",
       created: true,
     });
     rawInvoke.mockResolvedValueOnce("D:\\data\\imported.db");
+    rawInvoke.mockResolvedValueOnce({
+      mode: "read-write",
+      dbPath: "D:\\data\\imported.db",
+      reason: "",
+    });
     await expect(api.importDatabase("D:\\old\\promas.db")).resolves.toBe("D:\\data\\imported.db");
   });
 });

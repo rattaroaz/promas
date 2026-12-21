@@ -1596,7 +1596,7 @@ h6 {
   }
 
   .view-only-banner,
-  .view-only-notice,
+  .view-only-toast,
   .db-recovery {
     display: none !important;
   }
@@ -2232,25 +2232,20 @@ input[type="number"]::-webkit-inner-spin-button {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  height: 64px;
   padding: 8px;
   background: var(--dos-black);
   color: var(--dos-yellow);
   border-bottom: 2px solid var(--dos-yellow);
   max-width: 100%;
+  box-sizing: border-box;
 }
 
-.view-only-banner-text,
-.view-only-banner-note,
-.view-only-notice {
+.view-only-banner-text {
   margin: 0;
   min-width: 0;
-  flex: 1 1 24ch;
-}
-
-.view-only-banner-note,
-.view-only-notice {
-  flex: 1 1 100%;
-  color: var(--dos-white-bright);
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .view-only-retry,
@@ -2263,11 +2258,27 @@ input[type="number"]::-webkit-inner-spin-button {
   border: 2px solid var(--dos-cyan-bright);
 }
 
-.view-only-notice {
-  flex: 0 0 auto;
+.view-only-retry:focus,
+.view-only-retry:focus-visible,
+.db-recovery .dos-btn:focus,
+.db-recovery .dos-btn:focus-visible {
+  background: var(--dos-yellow);
+  color: var(--dos-black);
+  outline: 2px solid var(--dos-white-bright);
+  outline-offset: 2px;
+}
+
+.view-only-toast {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 80;
   padding: 8px;
   background: var(--dos-black);
   color: var(--dos-yellow);
+  border: 2px solid var(--dos-yellow);
+  pointer-events: none;
 }
 
 .db-recovery {
@@ -2282,7 +2293,7 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 .db-recovery-card {
-  width: min(72ch, 100%);
+  width: min(768px, calc(100% - 32px));
   max-width: 100%;
   display: flex;
   flex-direction: column;
@@ -2329,12 +2340,24 @@ input[type="number"]::-webkit-inner-spin-button {
   gap: 8px;
 }
 
-.db-recovery-primary {
+.db-recovery .dos-btn.db-recovery-primary {
   background: var(--dos-cyan);
   color: var(--dos-black);
 }
 
-.dos-app[data-db-mode="read-only"] button[data-view-only-guard] {
-  opacity: 0.55;
+.db-recovery .dos-btn.db-recovery-primary:focus,
+.db-recovery .dos-btn.db-recovery-primary:focus-visible {
+  background: var(--dos-yellow);
+  color: var(--dos-black);
+  outline: 2px solid var(--dos-white-bright);
+  outline-offset: 2px;
+}
+
+.dos-app[data-db-mode="read-only"] button[data-view-only-guard],
+.dos-app[data-db-mode="read-only"] button[data-view-only-guard]:disabled {
+  opacity: 1;
+  background: #000066;
+  color: var(--dos-yellow);
+  border: 1px solid var(--dos-cyan-bright);
   cursor: not-allowed;
 }

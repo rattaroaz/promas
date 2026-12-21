@@ -19,13 +19,14 @@ describe("ViewOnlyBanner", () => {
         onRetry={onRetry}
       />
     );
-    expect(screen.getByRole("status")).toHaveTextContent(/View-Only/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/View-Only mode/i);
     expect(screen.getByRole("status")).toHaveTextContent(/cannot be saved/i);
+    expect(screen.getByRole("status").textContent).not.toMatch(/read-only.*read-only/i);
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a single still-readonly note when retry does not recover", async () => {
+  it("updates the banner text in place when retry stays read-only", async () => {
     const onRetry = vi.fn().mockResolvedValue({
       mode: "read-only",
       dbPath: "C:\\promas.db",
@@ -39,13 +40,14 @@ describe("ViewOnlyBanner", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
-      await screen.findByText(/Still View-Only/i)
+      await screen.findByText(/Retry did not restore writes/i)
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Still View-Only. The database is not writable yet./i)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(screen.getAllByText(/Still View-Only/i)).toHaveLength(1);
+    expect(screen.getAllByText(/Retry did not restore writes/i)).toHaveLength(1);
   });
 
-  it("shows a retry error without duplicating the banner", async () => {
+  it("shows a retry error without adding a second banner", async () => {
     const onRetry = vi.fn().mockRejectedValue(new Error("network"));
     render(
       <ViewOnlyBanner
@@ -54,6 +56,7 @@ describe("ViewOnlyBanner", () => {
       />
     );
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText(/network/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Retry failed/i)).toBeInTheDocument();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 });

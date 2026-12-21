@@ -421,25 +421,36 @@ fn open_readwrite(path: &Path) -> Result<Connection, String> {
 }
 
 fn open_readonly(path: &Path) -> Result<Connection, String> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    match Connection::open_with_flags(path, flags) {
-        Ok(conn) => finish_readonly(conn),
+    match try_readonly_file(path) {
+        Ok(conn) => Ok(conn),
         Err(first) => {
             log::warn!(
                 target: "promas::db",
-                "SQLITE_OPEN_READ_ONLY failed {}: {first}; trying immutable URI",
+                "read-only open/probe failed {}: {first}; trying immutable URI",
                 path.display()
             );
-            let uri = sqlite_immutable_uri(path);
-            let uri_flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-                | OpenFlags::SQLITE_OPEN_URI
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let conn = Connection::open_with_flags(&uri, uri_flags).map_err(|e| {
+            try_readonly_immutable(path).map_err(|e| {
                 format!("read-only open: {first}; immutable open: {e}")
-            })?;
-            finish_readonly(conn)
+            })
         }
     }
+}
+
+fn try_readonly_file(path: &Path) -> Result<Connection, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| format!("SQLITE_OPEN_READ_ONLY: {e}"))?;
+    finish_readonly(conn)
+}
+
+fn try_readonly_immutable(path: &Path) -> Result<Connection, String> {
+    let uri = sqlite_immutable_uri(path);
+    let uri_flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_URI
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(&uri, uri_flags)
+        .map_err(|e| format!("immutable URI: {e}"))?;
+    finish_readonly(conn)
 }
 
 fn finish_readonly(conn: Connection) -> Result<Connection, String> {

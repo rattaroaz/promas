@@ -52,6 +52,7 @@ const WRITE_COMMANDS = new Set([
 ]);
 
 let cached: DbStatus = { ...DEFAULT_DB_STATUS };
+const listeners = new Set<() => void>();
 
 export function getCachedDbStatus(): DbStatus {
   return cached;
@@ -59,10 +60,47 @@ export function getCachedDbStatus(): DbStatus {
 
 export function setCachedDbStatus(status: DbStatus) {
   cached = status;
+  listeners.forEach((listener) => listener());
+}
+
+export function subscribeDbStatus(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function resetDbStatusForTests() {
   cached = { ...DEFAULT_DB_STATUS };
+  listeners.forEach((listener) => listener());
+}
+
+const WRITE_STATUS_KEYS = new Set([
+  "Ins",
+  "Del",
+  "Delete",
+  "Ctrl-S",
+  "Cntr_S",
+]);
+
+export function isViewOnlyMode(): boolean {
+  return cached.mode === "read-only";
+}
+
+export function filterViewOnlyStatusKeys<T extends { key: string }>(keys: T[]): T[] {
+  if (!isViewOnlyMode()) return keys;
+  return keys.filter((k) => !WRITE_STATUS_KEYS.has(k.key.trim()));
+}
+
+export function viewOnlyMessage(text: string): string {
+  if (!isViewOnlyMode() || !text) return text;
+  return text
+    .replace(/\s*Ins=Add(?:\s+Proposal)?/gi, "")
+    .replace(/\s*Delete=Void/gi, "")
+    .replace(/\s*Ctrl-S=Save/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+—\s+$/g, "")
+    .trim();
 }
 
 export function isDbStatus(value: unknown): value is DbStatus {

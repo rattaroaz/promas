@@ -22,10 +22,10 @@ export function RecoveryScreen({
       const next = await api.retryDbOpen();
       onStatus(next);
       if (next.mode === "unreadable") {
-        setNote(next.reason || "The database still cannot be read.");
+        setNote("Retry failed — the database file is still unreadable.");
       }
-    } catch (e) {
-      setNote(String(e));
+    } catch {
+      setNote("Retry failed — the database file is still unreadable.");
     } finally {
       setBusy(false);
     }
@@ -46,7 +46,7 @@ export function RecoveryScreen({
       const next = await api.getDbStatus();
       onStatus(next);
       if (next.mode === "unreadable") {
-        setNote(next.reason || "That file could not be opened.");
+        setNote("That file could not be opened. The database is still unreadable.");
       }
     } catch (e) {
       setNote(String(e));

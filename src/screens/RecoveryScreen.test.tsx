@@ -81,7 +81,7 @@ describe("RecoveryScreen", () => {
       />
     );
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText(/still locked/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Retry failed/i)).toBeInTheDocument();
   });
 
   it("retries and reports a still-unreadable database", async () => {
@@ -99,6 +99,9 @@ describe("RecoveryScreen", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onStatus).toHaveBeenCalled();
-    expect(await screen.findByText("still missing")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Retry failed — the database file is still unreadable.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText("still missing")).not.toBeInTheDocument();
   });
 });

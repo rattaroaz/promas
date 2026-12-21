@@ -192,6 +192,89 @@ fn readonly_directory_with_wal_opens_view_only() {
 }
 
 #[test]
+fn readonly_wal_without_shm_opens_view_only_via_immutable() {
+    use rusqlite::OpenFlags;
+
+    let dir = temp_dir("wal_noshm");
+    let path = dir.join("promas.db");
+    seed_db(&path);
+    leave_uncheckpointed_wal(&path);
+
+    let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let shm = PathBuf::from(format!("{}-shm", path.display()));
+    assert!(
+        wal.exists() && fs::metadata(&wal).unwrap().len() > 0,
+        "expected an uncheckpointed -wal"
+    );
+    if shm.exists() {
+        fs::remove_file(&shm).unwrap();
+    }
+    assert!(!shm.exists(), "fixture must omit -shm");
+
+    chmod(&path, 0o444);
+    chmod(&wal, 0o444);
+    chmod(&dir, 0o555);
+
+    // Normal read-only open can succeed, then the first read fails when SQLite
+    // cannot create -shm in a read-only folder.
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    if let Ok(conn) = Connection::open_with_flags(&path, flags) {
+        if let Err(e) =
+            conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+        {
+            eprintln!("REPRO wal without shm: readonly probe failed: {e}");
+        }
+        drop(conn);
+    }
+
+    let state = open_database_state(&path);
+    let status = state.snapshot_status().unwrap();
+    assert_eq!(
+        status.mode, MODE_READ_ONLY,
+        "WAL without -shm must open View-Only, not Recovery: {status:?}"
+    );
+    let count: i64 = state
+        .conn
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM companies", [], |r| r.get(0))
+        .unwrap();
+    assert!(count >= 1, "immutable fallback must still read companies");
+
+    restore_writable(&dir, &path);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn switching_from_readonly_to_writable_updates_mode() {
+    let dir = temp_dir("switch");
+    let readonly_path = dir.join("locked.db");
+    let writable_path = dir.join("live.db");
+    seed_db(&readonly_path);
+    seed_db(&writable_path);
+    chmod(&readonly_path, 0o444);
+
+    let state = open_database_state(&readonly_path);
+    assert_eq!(state.snapshot_status().unwrap().mode, MODE_READ_ONLY);
+
+    let status = reopen_into(&state, &writable_path).unwrap();
+    assert_eq!(status.mode, MODE_READ_WRITE, "{status:?}");
+    require_writable(&state).unwrap();
+    state
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO companies (company_no, name, class, state) VALUES ('5000', 'Switched', 'A', 'CA')",
+            [],
+        )
+        .expect("writes work after switching to a writable database");
+
+    restore_writable(&dir, &readonly_path);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn transient_readonly_lock_retries_until_writable() {
     let dir = temp_dir("retry");
     let path = dir.join("promas.db");

@@ -762,11 +762,21 @@ export const api = {
       path: result.path,
       created: result.created,
     });
+    try {
+      await invoke<DbStatus>("get_db_status");
+    } catch {
+      /* Mode refresh is best-effort after a path change. */
+    }
     return result;
   },
   importDatabase: async (sourcePath: string) => {
     const path = await invoke<string>("import_database", { sourcePath });
     log.info("db", "database imported", { sourcePath, path });
+    try {
+      await invoke<DbStatus>("get_db_status");
+    } catch {
+      /* Mode refresh is best-effort after an import. */
+    }
     return path;
   },
   getBackendDiagnostics: () =>

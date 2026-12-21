@@ -9,6 +9,8 @@ import {
   setCachedDbStatus,
   VIEW_ONLY_WRITE_ERROR,
   writeGuardMessage,
+  filterViewOnlyStatusKeys,
+  viewOnlyMessage,
 } from "./dbMode";
 
 describe("dbMode write guard", () => {
@@ -63,5 +65,24 @@ describe("dbMode write guard", () => {
     expect(getCachedDbStatus().mode).toBe("read-write");
     expect(isWriteCommand("list_companies")).toBe(false);
     expect(writeGuardMessage("read-write")).toBeNull();
+  });
+
+  it("hides write status keys and Ins=Add hints in view-only mode", () => {
+    setCachedDbStatus({
+      mode: "read-only",
+      dbPath: "C:\\promas.db",
+      reason: "locked",
+    });
+    expect(
+      filterViewOnlyStatusKeys([
+        { key: "Esc" },
+        { key: "Ins" },
+        { key: "Del" },
+        { key: "Ctrl-S" },
+      ]).map((k) => k.key)
+    ).toEqual(["Esc"]);
+    expect(viewOnlyMessage("Enter=Select  Ins=Add  Esc=Back")).toBe(
+      "Enter=Select Esc=Back"
+    );
   });
 });

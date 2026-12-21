@@ -30,6 +30,38 @@ async function layoutReport(page: Page) {
   });
 }
 
+async function screenBox(page: Page) {
+  return page.locator(".dos-screen").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return { top: Math.round(box.top), height: Math.round(box.height) };
+  });
+}
+
+function parseRgb(value: string): [number, number, number] {
+  const m = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function relLuminance([r, g, b]: [number, number, number]) {
+  const lin = [r, g, b].map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+
+async function contrastOf(locator: ReturnType<Page["locator"]> | ReturnType<Page["getByRole"]>) {
+  const colors = await locator.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { fg: style.color, bg: style.backgroundColor };
+  });
+  const l1 = relLuminance(parseRgb(colors.fg));
+  const l2 = relLuminance(parseRgb(colors.bg));
+  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 async function expectNoOverflow(page: Page) {
   const report = await layoutReport(page);
   expect(report.scrollWidth, JSON.stringify(report)).toBeLessThanOrEqual(report.clientWidth);
@@ -52,7 +84,8 @@ test.describe("v2.17.0 view-only and recovery", () => {
 
       await setMode(page, "read-only");
       await page.goto("/");
-      await expect(page.getByRole("status")).toContainText(/View-Only/i);
+      await expect(page.getByRole("status")).toContainText(/View-Only mode/i);
+      await expect(page.getByRole("status")).not.toContainText(/read-only.*read-only/i);
       await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
       await waitForFit(page);
       await expectNoOverflow(page);
@@ -66,6 +99,8 @@ test.describe("v2.17.0 view-only and recovery", () => {
       const companyNo = page.getByRole("textbox", { name: "Company NO" });
       await companyNo.fill("?");
       await companyNo.press("Enter");
+      await expect(page.getByRole("button", { name: /^Ins Add$/i })).toHaveCount(0);
+      await expect(page.locator(".dos-messagebar")).not.toContainText(/Ins=Add/i);
       await page.getByRole("button", { name: /1000\s+ACME/i }).click();
       await page.getByRole("button", { name: /01\s+Bldg A/i }).click();
       const neu = page.getByRole("button", { name: /^New Invoice$/i });
@@ -102,10 +137,91 @@ test.describe("v2.17.0 view-only and recovery", () => {
       sessionStorage.setItem("e2e-retry-ok", "1");
     });
     await page.goto("/");
-    await expect(page.getByRole("status")).toContainText(/View-Only/i);
+    await expect(page.getByRole("status")).toContainText(/View-Only mode/i);
     await page.getByRole("button", { name: "Retry" }).click();
     await expect(page.getByRole("status")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /3\.\s*Invoice Process/i })).toBeVisible();
+  });
+
+  test("focused view-only and recovery buttons keep readable contrast", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setMode(page, "read-only");
+    await page.goto("/");
+    const retry = page.getByRole("button", { name: "Retry" });
+    await retry.focus();
+    const bannerContrast = await contrastOf(retry);
+    expect(bannerContrast).toBeGreaterThanOrEqual(4.5);
+
+    await setMode(page, "unreadable");
+    await page.goto("/");
+    for (const name of ["Retry", "Change Database"]) {
+      const btn = page.getByRole("button", { name });
+      await btn.focus();
+      expect(await contrastOf(btn), name).toBeGreaterThanOrEqual(4.5);
+    }
+    const primary = page.locator(".db-recovery .dos-btn.db-recovery-primary");
+    await expect(primary).toHaveCSS("background-color", "rgb(0, 170, 170)");
+  });
+
+  test("view-only retry and Ctrl+S do not shift the screen", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await setMode(page, "read-only");
+    await page.goto("/");
+    await expect(page.locator(".view-only-banner")).toHaveCount(1);
+    const before = await screenBox(page);
+    await page.keyboard.press("Control+S");
+    await expect(page.locator(".view-only-toast")).toBeVisible();
+    await expect(page.locator(".view-only-banner")).toHaveCount(1);
+    await expect(page.locator(".view-only-notice")).toHaveCount(0);
+    const afterSave = await screenBox(page);
+    expect(afterSave.top).toBe(before.top);
+    expect(afterSave.height).toBe(before.height);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".view-only-toast")).toHaveCount(0);
+
+    await page.keyboard.press("Control+S");
+    await expect(page.locator(".view-only-toast")).toBeVisible();
+    await page.getByRole("button", { name: /3\.\s*Invoice Process/i }).click();
+    await expect(page.locator(".view-only-toast")).toHaveCount(0);
+
+    await page.goto("/");
+    const beforeRetry = await screenBox(page);
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator(".view-only-banner")).toHaveCount(1);
+    await expect(page.locator(".view-only-banner-note")).toHaveCount(0);
+    const afterRetry = await screenBox(page);
+    expect(afterRetry.top).toBe(beforeRetry.top);
+    expect(afterRetry.height).toBe(beforeRetry.height);
+  });
+
+  test("recovery retry does not repeat the reason or path", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setMode(page, "unreadable");
+    await page.goto("/");
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator(".db-recovery-note")).toHaveText(
+      "Retry failed — the database file is still unreadable."
+    );
+    const pathHits = await page.getByText("C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db").count();
+    expect(pathHits).toBeLessThanOrEqual(2);
+  });
+
+  test("settings switch to a writable database clears view-only mode", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      sessionStorage.setItem("e2e-db-mode", "read-only");
+      sessionStorage.setItem("e2e-pick-db", "D:\\data\\live.db");
+    });
+    await page.goto("/");
+    await expect(page.locator(".view-only-banner")).toBeVisible();
+    await page.getByRole("button", { name: /8\.\s*Settings/i }).click();
+    await page.getByRole("button", { name: /Choose Location of Database/i }).click();
+    await page.getByRole("button", { name: /Open Existing Database/i }).click();
+    await expect(page.locator(".view-only-banner")).toHaveCount(0);
   });
 
   test("print media hides the view-only banner", async ({ page }) => {

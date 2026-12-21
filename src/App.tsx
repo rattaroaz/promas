@@ -27,9 +27,11 @@ import { duplicateWorkerWarning } from "./lib/workerIds";
 import { api } from "./api";
 import {
   DEFAULT_DB_STATUS,
+  getCachedDbStatus,
   isDbStatus,
   isWriteControl,
   setCachedDbStatus,
+  subscribeDbStatus,
   writeGuardMessage,
   type DbStatus,
 } from "./lib/dbMode";
@@ -91,8 +93,14 @@ export default function App() {
       .catch(() => {
         /* Older mocks and a missing command leave the app in read-write. */
       });
+    const unsub = subscribeDbStatus(() => {
+      const cached = getCachedDbStatus();
+      setDbStatus(cached);
+      if (cached.mode === "read-write") setWriteNotice("");
+    });
     return () => {
       cancel = true;
+      unsub();
     };
   }, []);
 
@@ -136,6 +144,10 @@ export default function App() {
       setWriteNotice(writeGuardMessage("read-only") ?? "");
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setWriteNotice("");
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) {
         e.preventDefault();
         e.stopPropagation();
@@ -167,6 +179,10 @@ export default function App() {
       });
     };
   }, [dbStatus.mode, screen.name]);
+
+  useEffect(() => {
+    setWriteNotice("");
+  }, [screen.name]);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -289,7 +305,7 @@ export default function App() {
         <ViewOnlyBanner status={dbStatus} onRetry={retryOpen} />
       )}
       {writeNotice ? (
-        <div className="view-only-notice" role="alert">
+        <div className="view-only-toast" role="alert">
           {writeNotice}
         </div>
       ) : null}
