@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, userEvent } from "../test/render";
+import { ViewOnlyBanner } from "./ViewOnlyBanner";
+
+describe("ViewOnlyBanner", () => {
+  it("explains view-only mode and retries", async () => {
+    const onRetry = vi.fn().mockResolvedValue({
+      mode: "read-write",
+      dbPath: "C:\\promas.db",
+      reason: "",
+    });
+    render(
+      <ViewOnlyBanner
+        status={{
+          mode: "read-only",
+          dbPath: "C:\\promas.db",
+          reason: "The database file is read-only.",
+        }}
+        onRetry={onRetry}
+      />
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/View-Only/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/cannot be saved/i);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a single still-readonly note when retry does not recover", async () => {
+    const onRetry = vi.fn().mockResolvedValue({
+      mode: "read-only",
+      dbPath: "C:\\promas.db",
+      reason: "still locked",
+    });
+    render(
+      <ViewOnlyBanner
+        status={{ mode: "read-only", dbPath: "C:\\promas.db", reason: "locked" }}
+        onRetry={onRetry}
+      />
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText(/Still View-Only/i)
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getAllByText(/Still View-Only/i)).toHaveLength(1);
+  });
+
+  it("shows a retry error without duplicating the banner", async () => {
+    const onRetry = vi.fn().mockRejectedValue(new Error("network"));
+    render(
+      <ViewOnlyBanner
+        status={{ mode: "read-only", dbPath: "C:\\promas.db", reason: "" }}
+        onRetry={onRetry}
+      />
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/network/i)).toBeInTheDocument();
+  });
+});

@@ -44,6 +44,66 @@ describe("App window close", () => {
     onAsk = undefined;
   });
 
+  it("shows the view-only banner when the database is read-only", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_db_status") {
+        return {
+          mode: "read-only",
+          dbPath: "C:\\mock\\promas.db",
+          reason: "The database file is read-only.",
+        };
+      }
+      if (cmd === "list_work_persons") return [];
+      return undefined;
+    });
+    renderApp(<App />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/View-Only/i);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("retries from the view-only banner and clears it", async () => {
+    const user = userEvent.setup();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_db_status") {
+        return {
+          mode: "read-only",
+          dbPath: "C:\\mock\\promas.db",
+          reason: "locked",
+        };
+      }
+      if (cmd === "retry_db_open") {
+        return { mode: "read-write", dbPath: "C:\\mock\\promas.db", reason: "" };
+      }
+      if (cmd === "list_work_persons") return [];
+      return undefined;
+    });
+    renderApp(<App />);
+    expect(await screen.findByRole("status")).toHaveTextContent(/View-Only/i);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("shows the recovery screen when the database is unreadable", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_db_status") {
+        return {
+          mode: "unreadable",
+          dbPath: "C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db",
+          reason: "The database file is missing.",
+        };
+      }
+      return undefined;
+    });
+    renderApp(<App />);
+    expect(await screen.findByRole("main")).toHaveTextContent(/Cannot open the database/i);
+    expect(
+      screen.getByText("C:\\Users\\dkskm\\Dropbox\\dksk\\promas.db")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Change Database" })).toBeInTheDocument();
+  });
+
   it("asks before quit when the window close event fires", async () => {
     renderApp(<App />);
     await act(async () => {

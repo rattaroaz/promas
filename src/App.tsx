@@ -25,6 +25,16 @@ import {
 import { APP_NAME, APP_VERSION } from "./lib/constants";
 import { duplicateWorkerWarning } from "./lib/workerIds";
 import { api } from "./api";
+import {
+  DEFAULT_DB_STATUS,
+  isDbStatus,
+  isWriteControl,
+  setCachedDbStatus,
+  writeGuardMessage,
+  type DbStatus,
+} from "./lib/dbMode";
+import { ViewOnlyBanner } from "./components/ViewOnlyBanner";
+import { RecoveryScreen } from "./screens/RecoveryScreen";
 import "./App.css";
 
 /**
@@ -58,10 +68,33 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>({ name: "main" });
   const [quitAsk, setQuitAsk] = useState(false);
   const [workerWarning, setWorkerWarning] = useState("");
+  const [dbStatus, setDbStatus] = useState<DbStatus>(DEFAULT_DB_STATUS);
+  const [writeNotice, setWriteNotice] = useState("");
   const quitAskRef = useRef(quitAsk);
   quitAskRef.current = quitAsk;
   const appRef = useRef<HTMLDivElement>(null);
   useFitToWidth(appRef);
+
+  function applyStatus(next: DbStatus) {
+    setCachedDbStatus(next);
+    setDbStatus(next);
+    if (next.mode === "read-write") setWriteNotice("");
+  }
+
+  useEffect(() => {
+    let cancel = false;
+    api
+      .getDbStatus()
+      .then((status) => {
+        if (!cancel && isDbStatus(status)) applyStatus(status);
+      })
+      .catch(() => {
+        /* Older mocks and a missing command leave the app in read-write. */
+      });
+    return () => {
+      cancel = true;
+    };
+  }, []);
 
   useEffect(() => {
     log.info("app", "session start", {
@@ -76,6 +109,10 @@ export default function App() {
   // startup and again whenever the user comes back to the menu.
   useEffect(() => {
     let cancel = false;
+    if (dbStatus.mode === "unreadable") {
+      setWorkerWarning("");
+      return;
+    }
     api
       .listWorkPersons()
       .then((list) => {
@@ -87,7 +124,49 @@ export default function App() {
     return () => {
       cancel = true;
     };
-  }, [screen.name]);
+  }, [screen.name, dbStatus.mode]);
+
+  useEffect(() => {
+    if (dbStatus.mode !== "read-only") return;
+    const block = (e: Event) => {
+      const target = e.target;
+      if (!(target instanceof Element) || !isWriteControl(target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setWriteNotice(writeGuardMessage("read-only") ?? "");
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setWriteNotice(writeGuardMessage("read-only") ?? "");
+      }
+    };
+    document.addEventListener("click", block, true);
+    window.addEventListener("keydown", onKey, true);
+    const disableWrites = () => {
+      document.querySelectorAll("button").forEach((btn) => {
+        if (isWriteControl(btn)) {
+          btn.setAttribute("disabled", "true");
+          btn.setAttribute("aria-disabled", "true");
+          btn.setAttribute("data-view-only-guard", "1");
+        }
+      });
+    };
+    disableWrites();
+    const observer = new MutationObserver(disableWrites);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      document.removeEventListener("click", block, true);
+      window.removeEventListener("keydown", onKey, true);
+      observer.disconnect();
+      document.querySelectorAll("[data-view-only-guard]").forEach((btn) => {
+        btn.removeAttribute("disabled");
+        btn.removeAttribute("aria-disabled");
+        btn.removeAttribute("data-view-only-guard");
+      });
+    };
+  }, [dbStatus.mode, screen.name]);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -188,10 +267,32 @@ export default function App() {
     }
   }
 
+  async function retryOpen() {
+    const next = await api.retryDbOpen();
+    if (isDbStatus(next)) applyStatus(next);
+    return next;
+  }
+
+  if (dbStatus.mode === "unreadable") {
+    return (
+      <div className="dos-app" ref={appRef} data-db-mode="unreadable">
+        <RecoveryScreen status={dbStatus} onStatus={applyStatus} />
+      </div>
+    );
+  }
+
   return (
-    <div className="dos-app" ref={appRef}>
+    <div className="dos-app" ref={appRef} data-db-mode={dbStatus.mode}>
       <UpdateDialog />
       <PrintPreviewOverlay />
+      {dbStatus.mode === "read-only" && (
+        <ViewOnlyBanner status={dbStatus} onRetry={retryOpen} />
+      )}
+      {writeNotice ? (
+        <div className="view-only-notice" role="alert">
+          {writeNotice}
+        </div>
+      ) : null}
       {screen.name === "main" && (
         <MainMenu onSelect={handleMain} alert={workerWarning} />
       )}

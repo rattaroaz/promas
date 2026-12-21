@@ -198,6 +198,8 @@ const CALLS: { [K in keyof typeof api]: Parameters<(typeof api)[K]> } = {
   reportWorkerWages: [],
   importDbfFolder: ["C:\\PROMAS"],
   getDbPath: [],
+  getDbStatus: [],
+  retryDbOpen: [],
   backupDatabase: ["D:\\backup\\promas.db"],
   setDbLocation: ["D:\\data\\promas.db"],
   importDatabase: ["D:\\old\\promas.db"],

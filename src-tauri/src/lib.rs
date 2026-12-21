@@ -6,9 +6,8 @@ pub mod models;
 pub mod ops;
 pub mod search;
 
-use db::{init_db, DbState};
+use db::init_db;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use tauri::{Emitter, Manager, WindowEvent};
 
 /// Set only after the user confirms quit. CloseRequested is blocked otherwise.
@@ -30,20 +29,20 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            let conn =
-                init_db(app.handle()).map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
-            match crate::db::resolve_db_path(app.handle()) {
-                Ok(path) => {
+            let db = init_db(app.handle());
+            match db.snapshot_status() {
+                Ok(status) => {
                     log::info!(
                         target: "promas",
-                        "PROMAS {} starting; db={}",
+                        "PROMAS {} starting; db={} mode={}",
                         env!("CARGO_PKG_VERSION"),
-                        path.display()
+                        status.db_path,
+                        status.mode
                     );
                 }
-                Err(e) => log::warn!(target: "promas", "resolve db path: {e}"),
+                Err(e) => log::warn!(target: "promas", "db status: {e}"),
             }
-            app.manage(DbState(Mutex::new(conn)));
+            app.manage(db);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -116,6 +115,8 @@ pub fn run() {
             commands::report_missing_invoices,
             commands::import_dbf_folder,
             commands::get_db_path,
+            commands::get_db_status,
+            commands::retry_db_open,
             commands::backup_database,
             commands::set_db_location,
             commands::import_database,

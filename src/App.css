@@ -1595,6 +1595,12 @@ h6 {
     print-color-adjust: exact;
   }
 
+  .view-only-banner,
+  .view-only-notice,
+  .db-recovery {
+    display: none !important;
+  }
+
   .dos-statusbar,
   .dos-statusbar .hint,
   .dos-titlebar,
@@ -2216,4 +2222,119 @@ input[type="number"]::-webkit-inner-spin-button {
   gap: 2ch;
   flex: 0 0 auto;
   padding: 0.45em 0 0.15em;
+}
+
+/* ─── View-Only banner and unreadable recovery ─────────── */
+
+.view-only-banner {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: var(--dos-black);
+  color: var(--dos-yellow);
+  border-bottom: 2px solid var(--dos-yellow);
+  max-width: 100%;
+}
+
+.view-only-banner-text,
+.view-only-banner-note,
+.view-only-notice {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 24ch;
+}
+
+.view-only-banner-note,
+.view-only-notice {
+  flex: 1 1 100%;
+  color: var(--dos-white-bright);
+}
+
+.view-only-retry,
+.db-recovery .dos-btn {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 8px;
+  background: var(--dos-blue);
+  color: var(--dos-white-bright);
+  border: 2px solid var(--dos-cyan-bright);
+}
+
+.view-only-notice {
+  flex: 0 0 auto;
+  padding: 8px;
+  background: var(--dos-black);
+  color: var(--dos-yellow);
+}
+
+.db-recovery {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.db-recovery-card {
+  width: min(72ch, 100%);
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--dos-black);
+  color: var(--dos-white-bright);
+  border: 2px solid var(--dos-cyan-bright);
+  box-sizing: border-box;
+}
+
+.db-recovery-title {
+  color: var(--dos-yellow);
+  text-align: center;
+}
+
+.db-recovery-copy,
+.db-recovery-reason,
+.db-recovery-note {
+  margin: 0;
+}
+
+.db-recovery-path {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--dos-cyan);
+}
+
+.db-recovery-path-label {
+  color: var(--dos-yellow);
+}
+
+.db-recovery-path-value {
+  overflow-wrap: anywhere;
+  color: var(--dos-white-bright);
+}
+
+.db-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.db-recovery-primary {
+  background: var(--dos-cyan);
+  color: var(--dos-black);
+}
+
+.dos-app[data-db-mode="read-only"] button[data-view-only-guard] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
