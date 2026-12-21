@@ -252,8 +252,11 @@ fn retry_from_view_only_to_read_write_runs_migrations() {
 #[test]
 fn missing_database_is_unreadable_not_a_startup_crash() {
     let dir = temp_dir("missing");
-    let path = dir.join("gone.db");
-    chmod(&dir, 0o555);
+    // A parent that is a file cannot hold a new database on Windows or Unix.
+    // Directory chmod 555 is ignored on Windows, so it is not a reliable fixture.
+    let blocker = dir.join("not-a-folder");
+    fs::write(&blocker, b"not a directory").unwrap();
+    let path = blocker.join("gone.db");
 
     let state = open_database_state(&path);
     let status = state.snapshot_status().unwrap();
@@ -262,7 +265,6 @@ fn missing_database_is_unreadable_not_a_startup_crash() {
     assert!(require_readable(&state).is_err());
     assert!(require_writable(&state).is_err());
 
-    chmod(&dir, 0o755);
     let _ = fs::remove_dir_all(&dir);
 }
 
